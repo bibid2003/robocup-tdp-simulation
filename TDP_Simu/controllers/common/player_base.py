@@ -2,6 +2,7 @@ import json
 import math
 from controller import Robot, Motion
 from common.Pose2D import Pose2D
+from common.constants import STANDUP_COOLDOWN, STANDUP_TILT_THRESHOLD, SONAR_OBSTACLE_DIST
 #credit to https://github.com/mtzor/NaoRoboticFootball
 
 
@@ -42,7 +43,7 @@ class Player(Robot):
         # Collision detection state
         self.ignore_sonar = False  # when True, sonar avoidance is disabled (useful when approaching ball)
         self.last_standup_time = -1e9
-        self.standup_cooldown = 4.0  # seconds
+        self.standup_cooldown = STANDUP_COOLDOWN  # seconds
         self.bumped_left = False
         self.bumped_right = False
         self.is_close_left = False
@@ -183,8 +184,8 @@ class Player(Robot):
             
             # Check sonar (optionally ignored when approaching ball)
             if not self.ignore_sonar:
-                self.is_close_right = self.sonar_right.getValue() < 0.25
-                self.is_close_left = self.sonar_left.getValue() < 0.25
+                self.is_close_right = self.sonar_right.getValue() < SONAR_OBSTACLE_DIST
+                self.is_close_left = self.sonar_left.getValue() < SONAR_OBSTACLE_DIST
             else:
                 self.is_close_right = False
                 self.is_close_left = False
@@ -231,7 +232,7 @@ class Player(Robot):
         roll = float(rpy[0])
         pitch = float(rpy[1])
 
-        tipped = (abs(roll) > 0.85) or (abs(pitch) > 0.85)
+        tipped = (abs(roll) > STANDUP_TILT_THRESHOLD) or (abs(pitch) > STANDUP_TILT_THRESHOLD)
         if not tipped:
             return
 

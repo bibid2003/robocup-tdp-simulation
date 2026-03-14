@@ -1,4 +1,4 @@
-from pose2d import Pose2D
+from common.Pose2D import Pose2D
 import math
 from dataclasses import dataclass
 from typing import List, Tuple, Optional
@@ -28,7 +28,7 @@ def bearing_to(pose: Pose2D, target: Pose2D) -> float:
     dx = target.x - pose.x
     dy = target.y - pose.y
     heading = math.atan2(dy, dx)
-    return wrap_pi(heading - pose.yaw)
+    return wrap_pi(heading - pose.theta)
 
 def approach_points(ball: Pose2D, goal: Pose2D, offset: float = 0.30) -> Pose2D:
     ux, uy = unit(goal.x - ball.x, goal.y - ball.y)

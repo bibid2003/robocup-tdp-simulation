@@ -1,4 +1,5 @@
 import math
+from common.constants import DEFENDER_INTERCEPT_ENTER, DEFENDER_INTERCEPT_KICK, DEFENDER_HOME_THRESHOLD
 
 class DefenderFSM:
     HOME = 0
@@ -13,9 +14,9 @@ class DefenderFSM:
         self.goal_position = goal_position
         self.midfield_x = midfield_x
         self.defend_side = 1 if self.goal_position[0] > self.midfield_x else -1
-        self.intercept_enter_dist = 1.5
-        self.intercept_kick_dist = 0.3
-        self.home_reached_threshold = 0.2
+        self.intercept_enter_dist = DEFENDER_INTERCEPT_ENTER
+        self.intercept_kick_dist = DEFENDER_INTERCEPT_KICK
+        self.home_reached_threshold = DEFENDER_HOME_THRESHOLD
         self.target_position = home_position
         self.action = "IDLE"
         self.just_kicked = False

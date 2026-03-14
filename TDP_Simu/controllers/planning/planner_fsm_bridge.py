@@ -1,7 +1,6 @@
-from pose2d import Pose2D
-import path_planner
+from common.Pose2D import Pose2D
+from planning import path_planner
 import math
-import numpy as np
 
 def clamp(v, lo, hi):
     return max(lo, min(hi, v))
@@ -57,41 +56,44 @@ class PlannerFSMBridge:
     @staticmethod
     def compute_intercept_approach_point(pose, ball_now, ball_vel, goal, v_robot=0.35, back_offset=0.35):
         """计算拦截点：考虑球的运动，计算机器人拦截球的最佳坐标"""
-        p_robot = np.array([pose.x, pose.y])
-        p_ball = np.array(ball_now)
-        v_ball = np.array(ball_vel)
-        p_goal = np.array(goal)
+        p_robot = (pose.x, pose.y)
+        p_ball = (float(ball_now[0]), float(ball_now[1]))
+        v_ball = (float(ball_vel[0]), float(ball_vel[1]))
+        p_goal = (float(goal[0]), float(goal[1]))
 
         # 求解二次方程: |(p_ball + v_ball*t) - p_robot|^2 = (v_robot * t)^2
-        D = p_ball - p_robot
-        a = np.dot(v_ball, v_ball) - v_robot**2
-        b = 2 * np.dot(D, v_ball)
-        c = np.dot(D, D)
+        D = (p_ball[0] - p_robot[0], p_ball[1] - p_robot[1])
+        a = v_ball[0] * v_ball[0] + v_ball[1] * v_ball[1] - v_robot ** 2
+        b = 2 * (D[0] * v_ball[0] + D[1] * v_ball[1])
+        c = D[0] * D[0] + D[1] * D[1]
 
-        delta = b**2 - 4*a*c
+        delta = b ** 2 - 4 * a * c
         t = 0
         if delta < 0:
             # 追不上时，设定一个默认的前瞻时间
-            t = 1.0 
+            t = 1.0
         else:
-            sqrt_delta = np.sqrt(delta)
+            sqrt_delta = math.sqrt(delta)
             t1 = (-b + sqrt_delta) / (2 * a)
             t2 = (-b - sqrt_delta) / (2 * a)
             solutions = [sol for sol in [t1, t2] if sol > 0]
             t = min(solutions) if solutions else 1.0
 
-        intercept_point = p_ball + v_ball * t
+        intercept_point = (p_ball[0] + v_ball[0] * t, p_ball[1] + v_ball[1] * t)
 
         # 计算在拦截点后方的 approach 点，以便正对球门
-        ball_to_goal = p_goal - intercept_point
-        dist_g = np.linalg.norm(ball_to_goal)
+        ball_to_goal = (p_goal[0] - intercept_point[0], p_goal[1] - intercept_point[1])
+        dist_g = math.hypot(ball_to_goal[0], ball_to_goal[1])
         if dist_g > 1e-6:
-            direction_to_back = -ball_to_goal / dist_g
+            direction_to_back = (-ball_to_goal[0] / dist_g, -ball_to_goal[1] / dist_g)
         else:
-            direction_to_back = np.array([-1, 0])
+            direction_to_back = (-1.0, 0.0)
 
-        approach_point = intercept_point + direction_to_back * back_offset
-        return (approach_point[0], approach_point[1])
+        approach_point = (
+            intercept_point[0] + direction_to_back[0] * back_offset,
+            intercept_point[1] + direction_to_back[1] * back_offset,
+        )
+        return approach_point
 
     def tick(self, behaviour, world: dict, pose: Pose2D, obstacles=None, dt=0.1):
         obstacles = obstacles or []

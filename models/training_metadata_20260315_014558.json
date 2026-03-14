@@ -1,0 +1,57 @@
+{
+  "date": "2026-03-15T01:45:54.440030",
+  "data_size": 3,
+  "cv_scores_mean": {
+    "classifier": 0.0,
+    "regressor": 4.488680000000095
+  },
+  "cv_scores_std": {
+    "classifier": 0.0,
+    "regressor": 0.10331999999990416
+  },
+  "best_params": {
+    "classifier": {},
+    "regressor": {}
+  },
+  "feature_importances": {
+    "classifier": {
+      "ball_x": 0.0,
+      "ball_z": 0.0,
+      "striker_x": 0.0,
+      "striker_z": 0.0,
+      "defender_x": 0.0,
+      "defender_z": 0.0,
+      "team_size": 0.0,
+      "formation_id": 0.0,
+      "seed": 0.0,
+      "nearest_tm": 0.0,
+      "nearest_op": 0.0,
+      "angle_goal": 0.0,
+      "formation_w": 0.0,
+      "formation_h": 0.0,
+      "scenario_hash": 0.0
+    },
+    "regressor": {
+      "ball_x": 0.0,
+      "ball_z": 0.0,
+      "striker_x": 0.0,
+      "striker_z": 0.0,
+      "defender_x": 0.0,
+      "defender_z": 0.0,
+      "team_size": 0.0,
+      "formation_id": 0.0,
+      "seed": 0.0,
+      "nearest_tm": 0.0,
+      "nearest_op": 0.0,
+      "angle_goal": 0.0,
+      "formation_w": 0.0,
+      "formation_h": 0.0,
+      "scenario_hash": 0.0
+    }
+  },
+  "learning_curves": {
+    "train_sizes": [],
+    "classifier": {},
+    "regressor": {}
+  }
+}

@@ -1,263 +1,266 @@
-# RoboCup ML Data Collection Workflow (Supervisor-Independent)
+# RoboCup ML Testing Workflow
 
-This document is a complete guide for ML-friendly data collection and scenario testing without touching the main supervisor logic. It includes concepts, architecture, key functions, team workflow, individual steps, and an iteration loop. It also documents robust sampling strategies for more test cases.
-
----
-
-## Testing Method Overview (Short Version)
-
-### How testing is performed
-- We define repeatable scenarios (ball + robot initial positions, team size, formation).
-- Each scenario is run as an episode in simulation.
-- A separate logger supervisor records features at episode start and the outcome at episode end.
-- Logged episodes become the dataset for ML training and analysis.
-
-### Tools and APIs used
-- Webots Supervisor API (Python) to read world state.
-- `TDP_Logger` controller to compute features and write `game_stats.log`.
-- `generate_scenarios.py` to create `scenario_config.json` grids.
-- `train_surrogate.py` (RandomForest models) to learn outcome/time prediction.
-- `generate_analysis.py` to produce heatmaps and coverage views.
-
-### How tests execute in the simulation
-1) Open [TDP_Simu/worlds/Robotics_TDP_F1.wbt](TDP_Simu/worlds/Robotics_TDP_F1.wbt) in Webots.
-2) Press Run/Play. Webots launches both the main Supervisor and LoggerSupervisor.
-3) The logger cycles scenarios, logs `EPISODE_START/END` lines, and rotates old logs.
-4) After the run, train models and generate analysis from `game_stats.log`.
+This document describes the **actual implemented** ML pipeline for the RoboCup NAO simulation project: scenario generation, data collection, training, analysis, and tactical advisor integration.
 
 ---
 
-## Concepts Used
+## Overview
 
-### Scenario-driven testing
-A scenario is a repeatable initial condition of the match (ball position, robot positions, team size, formation). Scenarios allow structured coverage and enable comparisons across runs.
+The ML workflow consists of six phases:
 
-### Episode logging
-An episode is a single scenario run from start to termination (goal/out/time). Each episode yields input features and an outcome label for ML training.
-
-### Behavior evaluation (pass/fail)
-Each episode also records simple pass/fail behavior checks for each role. These are based on measurable distances and time thresholds.
-
-### Team-play features
-In addition to ball position, team-play features describe spatial context and tactical pressure: nearest teammates/opponents, formation width/height, and angle to goal.
-
-### Surrogate modeling
-We train ML models on logged episodes to predict outcomes (goal probability, time-to-score). This allows fast analysis and prioritization of difficult scenarios.
+1. **Scenario generation** — `generate_scenarios.py` creates `scenario_config.json` with grid-based setups
+2. **Synthetic data** — `generate_synthetic_data.py` produces synthetic logs for bootstrapping
+3. **Data collection** — TDP_Supervisor (with `DATA_COLLECTION_MODE`) and TDP_Logger write `game_stats.log`
+4. **Training** — `train_surrogate.py` trains Random Forest models with cross-validation
+5. **Analysis** — `generate_analysis.py` produces HTML report with heatmaps
+6. **Tactical advisor** — `DynamicFieldPlayer` uses trained models when `USE_TACTICAL_ADVISOR=1`
 
 ---
 
-## Architecture Overview (Code Structure)
+## Phase 1: Scenario Generation
 
-### Core simulation (unchanged)
-- `TDP_Simu/controllers/TDP_Supervisor/TDP_Supervisor.py`
-  - Runs match logic and role assignment
-  - Must remain unchanged for stable gameplay
+**Script:** `generate_scenarios.py`
 
-### Logger supervisor (added, separate)
-- `TDP_Simu/controllers/TDP_Logger/TDP_Logger.py`
-  - Reads world state (ball/robots)
-  - Computes features
-  - Writes `game_stats.log`
-  - Must be read-only (no position changes, no controller logic changes)
+Generates `scenario_config.json` with grid-based 1v1, 2v2, and 3v3 setups.
 
-### Scenario generator
-- `generate_scenarios.py`
-  - Generates scenario grids for 1v1/2v2/4v4
-  - Outputs `scenario_config.json`
+### Modes
 
-### Training and analysis
-- `train_surrogate.py` (training)
-- `generate_analysis.py` (heatmaps)
+- **Grid:** Fixed 5×3 ball positions spanning the pitch (stratified by zone: neg_x, pos_x, wings, center, midfield, penalty)
+- **Jitter:** Optional random positional noise per scenario (`--jitter --jitter-scale 0.1`)
+- **Stratified:** Ensures coverage of all pitch zones via `build_stratified_grid()`
 
----
+### Formations
 
-## Key Functions (What They Do)
+- **Formation 0 (wide):** Field players at lateral offsets [-1.2, 0.0, 1.2]
+- **Formation 1 (compact):** Field players at [-0.5, 0.0, 0.5]
 
-### Logger supervisor (separate controller)
-- `compute_features()`
-  - Calculates distances, angles, formation metrics
-- `start_episode()` / `end_episode()`
-  - Writes EPISODE_START/END lines to `game_stats.log`
+### Usage
 
-Note:
-- Scenario application should be done outside the logger (or disabled) to keep it read-only.
+```bash
+python generate_scenarios.py --out scenario_config.json --team-sizes 1,2,3 --grid-x 5 --grid-z 3 --seed 42 --shuffle
+python generate_scenarios.py --jitter --jitter-scale 0.1
+```
 
-### Training pipeline
-- `parse_log()` in `train_surrogate.py`
-  - Converts EPISODE_START/END lines into training rows
-- `train_models()`
-  - Trains classifier/regressor and prints metrics
+### Output
+
+- `scenario_config.json` with `scenarios` array
+- Each scenario: `scenario_id`, `team_size`, `formation_id`, `seed`, `ball`, `robots`
 
 ---
 
-## Team Workflow (Everyone Uses the Same Code)
+## Phase 2: Synthetic Data Generation
 
-1) Generate a shared `scenario_config.json` using `generate_scenarios.py`
-2) All members run the same world file and the same codebase
-3) Each member runs a subset of scenarios (if needed)
-4) Logs are merged for training
+**Script:** `generate_synthetic_data.py`
 
----
+Generates synthetic `game_stats.log` using a simplified physics model. Output format matches EPISODE_START/EPISODE_END from real collection.
 
-## Behavior Evaluation Criteria (Pass/Fail)
+### Usage
 
-All roles use the same baseline behavior check so results are consistent across episodes.
+```bash
+python generate_synthetic_data.py
+python generate_synthetic_data.py --count 10000 --out my_synthetic.log --seed 42
+```
 
-### Baseline behavior: approach ball
-- Pass if the assigned role gets within 0.4 m to 0.5 m of the ball within 4 seconds of episode start.
-- Fail otherwise.
+### Output
 
-Recommended log fields per episode:
-- `STRIKER_APPROACH_PASS` (0/1)
-- `DEFENDER_APPROACH_PASS` (0/1)
-- `GOALKEEPER_APPROACH_PASS` (0/1)
-- `APPROACH_TIME_STRIKER` (seconds, or -1 if fail)
-- `APPROACH_TIME_DEFENDER` (seconds, or -1 if fail)
-- `APPROACH_TIME_GOALKEEPER` (seconds, or -1 if fail)
-
-Optional future behavior checks (add later if needed):
-- Defender clear: ball moved away from own goal by X meters within Y seconds.
-- Goalkeeper block: ball trajectory stopped before crossing goal line.
-- Striker shot: ball speed toward opponent goal after approach.
+- `synthetic_game_stats.log` (default) or custom path
+- Compatible with `train_surrogate.py` (same log format)
 
 ---
 
-## How Each Member Can Work Individually
+## Phase 3: Data Collection
 
-1) Choose a scenario subset (1v1 / 2v2 / 4v4)
-2) Run the simulation with the logger supervisor enabled
-3) Save the resulting log (rename to `game_stats_memberX.log`)
-4) Merge logs later into a single `game_stats.log`
+### TDP_Supervisor (Scenario-Driven Collection)
 
----
+**Controller:** `TDP_Simu/controllers/TDP_Supervisor/TDP_Supervisor.py`
 
-## Adjusting and Re-running (Iteration Loop)
+Enable via **environment variable** (not code edit):
 
-1) Update scenario generation parameters (grid size, formations)
-2) Re-run scenario generator
-3) Re-run simulations and collect logs
-4) Train surrogate model
-5) Review heatmaps and failure cases
-6) Adjust sampling strategy and repeat
+```powershell
+$env:DATA_COLLECTION_MODE="1"
+```
 
----
+When enabled:
 
-## Best ML-Friendly Ways to Collect More Test Cases
+- Loads `scenario_config.json` from repo root
+- Applies filters via env vars: `SCENARIO_FILTER_TEAM_SIZES`, `SCENARIO_FILTER_FORMATION_IDS`, `SCENARIO_FILTER_IDS`
+- Applies scenario positions (ball + robots), benches unused robots off-field
+- After each goal/out, logs episode and advances to next scenario
+- Writes to `game_stats.log` at repo root
 
-### 1) Scenario grid + random jitter
-Use a fixed grid of ball positions and add small random offsets each run. This boosts coverage without losing structure.
+### TDP_Logger (Behavior Evaluation)
 
-### 2) Curriculum sampling
-Start with easy scenarios (1v1 center), then gradually add harder ones (2v2/4v4, sidelines, dense formations).
+**Controller:** `TDP_Simu/controllers/TDP_Logger/TDP_Logger.py`
 
-### 3) Stratified sampling
-Ensure equal counts across zones (left/right/center), team sizes, and formations so the model does not bias.
+Runs alongside the Supervisor in the same world. Observes ball/robots and logs:
 
-### 4) Active learning loop
-Train a quick model, find where it is uncertain or wrong, then generate more scenarios in those regions.
+- Same EPISODE_START format as Supervisor
+- **Extended EPISODE_END** with behavior metrics:
+  - `STRIKER_APPROACH_PASS` (0/1): striker within 0.5 m of ball within 4 s
+  - `approach_time_striker`, `approach_time_defender`, `approach_time_gk` (seconds, or `-1` if never reached)
 
-### 5) Domain randomization
-Randomize small physics variations (friction, tiny pose noise) to make the model robust to drift.
+Both controllers write to `game_stats.log`. `train_surrogate.py` parses either format (extra EPISODE_END fields are ignored).
 
-### 6) Behavior perturbations
-Slightly vary robot approach speed, kick timing, or formation spacing to capture different aggression levels.
+### Log File Handling
 
-### 7) Counterfactual pairs
-For the same ball position, run multiple formation/pressure settings to isolate the effect of spacing.
-
-### 8) Failure-focused sampling
-If many episodes end in OUT or ABORT, generate more of those states and tune strategy.
-
-### 9) Balanced outcome targets
-Keep some runs aimed at goals and some at defensive stops, so training doesn’t become one-sided.
+- Existing non-empty `game_stats.log` is rotated to `game_stats_YYYYMMDD_HHMMSS.log` at startup
 
 ---
 
-## Recommended Picks (Based on Your Team Constraints)
+## EPISODE_START / EPISODE_END Format
 
-Assumptions used:
-- 6 members
-- ~4 hours per person per day
-- ~10 episodes per minute
+### EPISODE_START (exact field order)
 
-Rough capacity estimate:
-- Per person: 4 hours * 60 min/hour * 10 eps/min = ~2400 episodes
-- Team total: ~14400 episodes per day
+```
+EPISODE_START,<episode_id>,<ball_x>,<ball_z>,<striker_x>,<striker_z>,<defender_x>,<defender_z>,
+<team_size>,<formation_id>,<seed>,<nearest_tm>,<nearest_op>,<angle_goal>,<formation_w>,<formation_h>,
+<scenario_hash>,<scenario_id>
+```
 
-### Recommended core set (do these first)
-1) Scenario grid + random jitter
-  - Use as the primary generator for coverage.
-  - Keep jitter small (0.1 to 0.2 m) to avoid messy overlaps.
+| Field         | Type   | Description                                      |
+|---------------|--------|--------------------------------------------------|
+| episode_id    | int    | Episode identifier                               |
+| ball_x, ball_z | float | Ball position (XZ plane)                         |
+| striker_x, striker_z | float | Nearest attacker to ball                    |
+| defender_x, defender_z | float | Nearest defender to ball                  |
+| team_size     | int    | 1, 2, or 3 (field players per team)             |
+| formation_id  | int    | 0=wide, 1=compact                               |
+| seed          | int    | Scenario seed                                    |
+| nearest_tm    | float  | Distance from striker to nearest teammate        |
+| nearest_op    | float  | Distance from striker to nearest opponent        |
+| angle_goal    | float  | Angle from ball to goal (radians)               |
+| formation_w, formation_h | float | Formation width/height (m)              |
+| scenario_hash | int    | CRC32 of scenario_id                            |
+| scenario_id   | str    | e.g. `ts1_f0_gx0_gz0_s42`                       |
 
-2) Stratified sampling
-  - Balance counts across zones (left/center/right), team size (1v1/2v2/4v4), and formations.
-  - Prevents the dataset from skewing to easy center cases.
+### EPISODE_END (TDP_Supervisor)
 
-3) Curriculum sampling (light)
-  - Start with 1v1 center and midline, then add 2v2, then 4v4 and sidelines.
-  - Stop once the distribution is balanced.
+```
+EPISODE_END,<episode_id>,<outcome>,<elapsed>
+```
 
-4) Balanced outcome targets
-  - Ensure some scenarios are defensive or low-probability scoring.
-  - Avoid a dataset that is mostly goals.
+- `outcome`: `GOAL_LEFT`, `GOAL_RIGHT`, or `OUT`
+- `elapsed`: seconds from episode start to termination
 
-### Add only if you have extra time
-5) Failure-focused sampling
-  - If OUT or ABORT is common, generate more of those states.
-  - Good for improving model behavior on failures.
+### EPISODE_END (TDP_Logger — extended)
 
-6) Counterfactual pairs
-  - Fix ball position, vary formation or pressure to isolate tactical effects.
+```
+EPISODE_END,<episode_id>,<outcome>,<elapsed>,<striker_approach_pass>,<at_striker>,<at_defender>,<at_gk>
+```
 
-### Advanced (use later if needed)
-7) Active learning loop
-  - Train a quick model, target uncertain regions, repeat.
-  - Best when the core dataset is already large.
-
-8) Domain randomization and behavior perturbations
-  - Add only if you see overfitting to sim specifics.
-  - Track any parameter changes in logs if you use them.
-
-### Suggested work split for 6 members
-Each member targets ~2400 episodes. Split by team size and zones for coverage:
-- Member 1: 1v1 center/near-goal + small jitter
-- Member 2: 1v1 sidelines + small jitter
-- Member 3: 2v2 center + varied formations
-- Member 4: 2v2 sidelines + varied formations
-- Member 5: 4v4 center + varied formations
-- Member 6: 4v4 sidelines + varied formations
-
-If you want a different split (by formation, by kickoff positions, or by defensive density), adjust the member assignments accordingly.
-
-## Notes on Using a Separate Logger Supervisor
-
-- Keeps the main supervisor unchanged
-- Avoids gameplay instability from logging changes
-- Easy to remove after data collection by disabling the logger node
+- `striker_approach_pass`: 1 if striker reached ball within 4 s, else 0
+- `at_striker`, `at_defender`, `at_gk`: first time (s) each role got within 0.5 m of ball, or `-1`
 
 ---
-<!-- 
 
-## Suggested Next Steps
+## Phase 4: Training
 
-## Logger Supervisor Implementation
+**Script:** `train_surrogate.py`
 
-The logger runs as a second Supervisor controller so the main supervisor stays unchanged.
+### Features (15)
 
-Files added:
-- `TDP_Simu/controllers/TDP_Logger/TDP_Logger.py`
-- `TDP_Simu/worlds/Robotics_TDP_F1.wbt` (adds the LoggerSupervisor node)
+`ball_x`, `ball_z`, `striker_x`, `striker_z`, `defender_x`, `defender_z`, `team_size`, `formation_id`, `seed`, `nearest_tm`, `nearest_op`, `angle_goal`, `formation_w`, `formation_h`, `scenario_hash`
 
-How it works:
-- Reads ball and robot positions from the world
-- Computes the same features used by training
-- Logs `EPISODE_START` and `EPISODE_END` to `game_stats.log`
+### Models
 
-Run steps:
-1) Open the world file in Webots.
-2) Start simulation (both Supervisor and LoggerSupervisor controllers run).
-3) After runs, use `train_surrogate.py` and `generate_analysis.py`.
+1. **RandomForestClassifier** — predicts `is_goal` (1 if GOAL_LEFT/GOAL_RIGHT, else 0)
+2. **RandomForestRegressor** — predicts `time_elapsed` (seconds)
 
-Automatic log handling:
-- The logger rotates any existing `game_stats.log` at startup.
-- Old logs are renamed to `game_stats_YYYYMMDD_HHMMSS.log`.-->
+### Methodology
+
+- 5-fold stratified cross-validation (or KFold when class imbalance)
+- Optional `RandomizedSearchCV` for hyperparameter tuning (disable with `--no-tuning`)
+- Versioned outputs: `goal_model_YYYYMMDD_HHMMSS.joblib`, `time_model_YYYYMMDD_HHMMSS.joblib`
+- Latest copies: `goal_model_latest.joblib`, `time_model_latest.joblib`
+- Confusion matrix saved as `confusion_matrix.png`
+- Metadata: `training_metadata_YYYYMMDD_HHMMSS.json`
+
+### Usage
+
+```bash
+python train_surrogate.py
+python train_surrogate.py --log-files game_stats.log,synthetic_game_stats.log
+python train_surrogate.py --log-files "*.log" --output-dir models/
+python train_surrogate.py --no-tuning
+```
+
+---
+
+## Phase 5: Analysis
+
+**Script:** `generate_analysis.py`
+
+Loads trained models and generates an HTML report with embedded heatmaps.
+
+### Outputs
+
+- **Goal probability heatmap** — P(goal) over ball position grid
+- **Time-to-score heatmap** — Expected seconds to score
+- **Per-team-size heatmaps** — For team_size 1, 2, 3
+- **Feature importance** — Bar chart from models
+- **Outcome distribution** — From log (GOAL_LEFT, GOAL_RIGHT, OUT)
+- **Scenario failure heatmap** — Empirical P(goal) from logged episodes
+
+### Usage
+
+```bash
+python generate_analysis.py
+python generate_analysis.py --model-dir models/ --output analysis_report.html --log-file game_stats.log
+```
+
+---
+
+## Phase 6: Tactical Advisor Integration
+
+**Controller:** `TDP_Simu/controllers/behaviour/DynamicFieldPlayer.py`
+
+Enable via environment variable:
+
+```powershell
+$env:USE_TACTICAL_ADVISOR="1"
+```
+
+When enabled, the striker role:
+
+- Loads `goal_model_latest.joblib` and `time_model_latest.joblib` from `models/` or repo root
+- Calls `tactical_advisor.should_shoot_or_pass(ball, striker, defender)` before kicking
+- If decision is `REPOSITION`, uses `suggest_shot_position()` to move to a better position before shooting
+- If decision is `SHOOT`, proceeds with kick
+
+---
+
+## Environment Variables Reference
+
+| Variable                     | Values   | Effect                                                |
+|-----------------------------|----------|--------------------------------------------------------|
+| `DATA_COLLECTION_MODE`      | `0`/`1`  | Enable scenario-driven collection in TDP_Supervisor   |
+| `SCENARIO_FILTER_TEAM_SIZES`| e.g. `1,2` | Only run scenarios with these team sizes           |
+| `SCENARIO_FILTER_FORMATION_IDS` | e.g. `0,1` | Only run these formation IDs                    |
+| `SCENARIO_FILTER_IDS`       | substring | Filter scenarios whose scenario_id contains this   |
+| `USE_TACTICAL_ADVISOR`      | `0`/`1`  | Enable ML-based shoot/reposition in DynamicFieldPlayer |
+
+---
+
+## End-to-End Workflow
+
+```bash
+# 1. Generate scenarios
+python generate_scenarios.py --out scenario_config.json --team-sizes 1,2,3 --grid-x 5 --grid-z 3 --seed 42 --shuffle
+
+# 2. (Optional) Generate synthetic data for bootstrapping
+python generate_synthetic_data.py --count 5000 --out synthetic_game_stats.log
+
+# 3. Run simulation with data collection (in Webots, after setting env vars)
+$env:DATA_COLLECTION_MODE="1"
+# Open TDP_Simu/worlds/Robotics_TDP_F1.wbt, press Run
+
+# 4. Train models
+python train_surrogate.py --log-files game_stats.log,synthetic_game_stats.log
+
+# 5. Generate analysis report
+python generate_analysis.py --log-file game_stats.log
+
+# 6. (Optional) Run with tactical advisor
+$env:USE_TACTICAL_ADVISOR="1"
+# Re-run simulation
+```

@@ -1,15 +1,39 @@
-from controller import Supervisor
+import os, sys
 import json
 import math
+import zlib
+from datetime import datetime
+
+_CONTROLLERS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _CONTROLLERS_DIR not in sys.path:
+    sys.path.insert(0, _CONTROLLERS_DIR)
+from common.constants import (GOAL_X, GOAL_Z_HALF, HALF_LENGTH_X, HALF_WIDTH_Z,
+                               HALF_DURATION, BREAK_DURATION, KICKOFF_TIMER,
+                               KICK_COOLDOWN, KICK_SPEED, KICK_SPEED_CAP,
+                               OWNER_RADIUS, OWNER_HOLD, KEEP_OUT,
+                               SWITCH_MARGIN, MIN_HOLD, ROBOT_Y,
+                               EPISODE_START_DELAY)
+from controller import Supervisor
+
+
+def _repo_root():
+    return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
 
 class SoccerSupervisor(Supervisor):
+
+    # ── initialisation ──────────────────────────────────────────────
     def __init__(self):
         super().__init__()
         self.ts = int(self.getBasicTimeStep())
+
+        # Ball
         self.ball_node = self.getFromDef("BALL")
         if self.ball_node is None:
             raise RuntimeError("DEF BALL not found in world")
         self.ball_t = self.ball_node.getField("translation")
+
+        # Robots
         self.robots = {}
         for i in range(8):
             rid = f"NAO{i}"
@@ -26,50 +50,71 @@ class SoccerSupervisor(Supervisor):
                 }
         if not self.robots:
             raise RuntimeError("No NAO robots found (expected DEF NAO0..NAO7)")
+
         self.init_ball = self.ball_t.getSFVec3f()
         self.init_robots = {
-            rid: {"t": r["translation"].getSFVec3f(), "rot": r["rotation"].getSFRotation()}
+            rid: {"t": r["translation"].getSFVec3f(),
+                  "rot": r["rotation"].getSFRotation()}
             for rid, r in self.robots.items()
         }
+
+        # Score / phase
         self.score = {"left": 0, "right": 0}
         self.phase = "KICKOFF"
-        self.kickoff_timer = 1.5
+        self.kickoff_timer = KICKOFF_TIMER
 
-        # Match clock (2 halves)
+        # Match clock
         self.half = 1
-        self.half_duration = 5 * 60.0  # seconds
-        self.break_duration = 10.0  # seconds
-        self.half_start_time = self.getTime()  # will be reset on kickoff -> PLAY
+        self.half_duration = HALF_DURATION
+        self.break_duration = BREAK_DURATION
+        self.half_start_time = self.getTime()
         self.break_start_time = None
-        self.goal_x = 6.6
-        self.goal_z_half = 1.0
-        self.half_length_x = 7.0
-        self.half_width_z = 5.0
+
+        # Pitch
+        self.goal_x = GOAL_X
+        self.goal_z_half = GOAL_Z_HALF
+        self.half_length_x = HALF_LENGTH_X
+        self.half_width_z = HALF_WIDTH_Z
+
+        # Role assignment
         self.striker = {0: None, 1: None}
         self.last_switch = {0: 0.0, 1: 0.0}
         self.ball_owner = None
         self.owner_until = 0.0
-        self.switch_margin = 0.25
-        self.min_hold = 1.5
-        self.owner_radius = 0.55
-        self.owner_hold = 2.5
-        self.keep_out = 1.4
-        # Supervisor-assisted kick (makes the match playable even if motion kick is weak)
-        self.kick_cooldown = 1.8  # seconds per robot
-        self.last_kick_time = {rid: -1e9 for rid in self.robots.keys()}
-        # NOTE: too much ball speed (or kicking while ball intersects the body) can knock robots down.
-        # We keep it moderate and "nudge" the ball slightly in front of the striker before applying velocity.
-        self.kick_speed = 1.2  # m/s soft assist speed (natural)
-        self.kick_speed_cap = 1.6  # hard cap on ball horizontal speed
-        self.enable_recovery = False  # disabled for natural match (robots use stand-up motions)
+        self.switch_margin = SWITCH_MARGIN
+        self.min_hold = MIN_HOLD
+        self.owner_radius = OWNER_RADIUS
+        self.owner_hold = OWNER_HOLD
+        self.keep_out = KEEP_OUT
 
-        # Anti-fall recovery (teleport-style stand-up, keeps match flowing)
-        self.fallen_since = {rid: None for rid in self.robots.keys()}
-        self.last_recover = {rid: -1e9 for rid in self.robots.keys()}
-        self.recover_delay = 1.0     # seconds lying before we recover
-        self.recover_cooldown = 2.5  # seconds between recoveries
-        self.max_falls_per_episode = 6
+        # Supervisor-assisted kick
+        self.kick_cooldown = KICK_COOLDOWN
+        self.last_kick_time = {rid: -1e9 for rid in self.robots}
+        self.kick_speed = KICK_SPEED
+        self.kick_speed_cap = KICK_SPEED_CAP
+
+        # ── Data-collection mode ────────────────────────────────────
+        self.data_collection_mode = os.environ.get("DATA_COLLECTION_MODE", "0") == "1"
+        self.scenarios = []
+        self.scenario_idx = 0
+        self.current_scenario = None
+
+        # Episode tracking (active in data-collection mode)
+        self.episode_id = 0
+        self.episode_start_time = None
+        self.in_episode = False
+        self.last_end_time = -1e9
+        self.log_path = os.path.join(_repo_root(), "game_stats.log")
+
+        if self.data_collection_mode:
+            self._load_scenarios()
+            self._prepare_log_file()
+            if self.scenarios:
+                self._apply_scenario(self.scenarios[0])
+
         self._reset_positions(kickoff=True)
+
+    # ── helpers ─────────────────────────────────────────────────────
 
     @staticmethod
     def xz(vec3):
@@ -85,7 +130,198 @@ class SoccerSupervisor(Supervisor):
 
     @staticmethod
     def d2(a, b):
-        return math.hypot(a[0]-b[0], a[1]-b[1])
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    @staticmethod
+    def _norm_angle(a):
+        while a > math.pi:
+            a -= 2.0 * math.pi
+        while a < -math.pi:
+            a += 2.0 * math.pi
+        return a
+
+    @staticmethod
+    def clamp(v, lo, hi):
+        return max(lo, min(hi, v))
+
+    # ── scenario loading ────────────────────────────────────────────
+
+    def _load_scenarios(self):
+        cfg_path = os.path.join(_repo_root(), "scenario_config.json")
+        if not os.path.isfile(cfg_path):
+            print(f"[SUPERVISOR] scenario_config.json not found at {cfg_path}")
+            return
+
+        with open(cfg_path, "r") as f:
+            data = json.load(f)
+
+        scenarios = data.get("scenarios", [])
+
+        # Environment-variable filters
+        filt_ts = os.environ.get("SCENARIO_FILTER_TEAM_SIZES", "")
+        filt_fi = os.environ.get("SCENARIO_FILTER_FORMATION_IDS", "")
+        filt_id = os.environ.get("SCENARIO_FILTER_IDS", "")
+
+        if filt_ts:
+            allowed = {int(x.strip()) for x in filt_ts.split(",") if x.strip()}
+            scenarios = [s for s in scenarios if s.get("team_size") in allowed]
+        if filt_fi:
+            allowed = {int(x.strip()) for x in filt_fi.split(",") if x.strip()}
+            scenarios = [s for s in scenarios if s.get("formation_id") in allowed]
+        if filt_id:
+            substr = filt_id.strip()
+            scenarios = [s for s in scenarios if substr in s.get("scenario_id", "")]
+
+        self.scenarios = scenarios
+        self.scenario_idx = 0
+        print(f"[SUPERVISOR] Loaded {len(self.scenarios)} scenarios"
+              f" (filters: ts={filt_ts!r} fi={filt_fi!r} id={filt_id!r})")
+
+    def _apply_scenario(self, scenario):
+        self.current_scenario = scenario
+        ball = scenario.get("ball")
+        if ball:
+            self.ball_t.setSFVec3f([float(ball[0]), float(ball[1]), float(ball[2])])
+            self.init_ball = self.ball_t.getSFVec3f()
+            try:
+                self.ball_node.resetPhysics()
+            except Exception:
+                pass
+
+        robots_cfg = scenario.get("robots", {})
+        active_rids = set()
+        for rid, cfg in robots_cfg.items():
+            if rid not in self.robots:
+                continue
+            active_rids.add(rid)
+            r = self.robots[rid]
+            t = cfg.get("t", [0, ROBOT_Y, 0])
+            rot = cfg.get("rot", [0, 1, 0, 0])
+            r["translation"].setSFVec3f([float(t[0]), float(t[1]), float(t[2])])
+            r["rotation"].setSFRotation([float(rot[0]), float(rot[1]),
+                                         float(rot[2]), float(rot[3])])
+            try:
+                r["node"].resetPhysics()
+            except Exception:
+                pass
+            self.init_robots[rid] = {
+                "t": r["translation"].getSFVec3f(),
+                "rot": r["rotation"].getSFRotation()
+            }
+
+        # Bench unused robots far off-field
+        for rid in self.robots:
+            if rid not in active_rids:
+                self.robots[rid]["translation"].setSFVec3f([20.0, ROBOT_Y, 0.0])
+                try:
+                    self.robots[rid]["node"].resetPhysics()
+                except Exception:
+                    pass
+
+    def _advance_scenario(self):
+        if not self.scenarios:
+            return
+        self.scenario_idx = (self.scenario_idx + 1) % len(self.scenarios)
+        self._apply_scenario(self.scenarios[self.scenario_idx])
+
+    # ── episode logging ─────────────────────────────────────────────
+
+    def _prepare_log_file(self):
+        if not os.path.isfile(self.log_path):
+            return
+        try:
+            if os.path.getsize(self.log_path) <= 0:
+                return
+        except Exception:
+            return
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        base, ext = os.path.splitext(self.log_path)
+        rotated = f"{base}_{ts}{ext}"
+        try:
+            os.replace(self.log_path, rotated)
+        except Exception:
+            pass
+
+    def _compute_episode_features(self):
+        ball = self.xz(self.ball_t.getSFVec3f())
+        bx, bz = ball
+
+        team0, team1 = [], []
+        for r in self.robots.values():
+            if r["player_id"] == 0:
+                continue
+            pos = self.xz(r["translation"].getSFVec3f())
+            if r["team_id"] == 0:
+                team0.append(pos)
+            else:
+                team1.append(pos)
+
+        def nearest_to_ball(players):
+            if not players:
+                return ball
+            return min(players, key=lambda p: self.d2(p, ball))
+
+        striker = nearest_to_ball(team0)
+        defender = nearest_to_ball(team1)
+
+        tm_others = [p for p in team0 if p != striker]
+        nearest_tm = min((self.d2(striker, p) for p in tm_others), default=0.0)
+        nearest_op = min((self.d2(striker, p) for p in team1), default=0.0)
+        angle_goal = math.atan2(0.0 - bz, self.goal_x - bx)
+
+        if team0:
+            xs = [p[0] for p in team0]
+            zs = [p[1] for p in team0]
+            formation_w = max(xs) - min(xs)
+            formation_h = max(zs) - min(zs)
+        else:
+            formation_w = formation_h = 0.0
+
+        sc = self.current_scenario or {}
+        team_size = sc.get("team_size", min(len(team0), len(team1)))
+        formation_id = sc.get("formation_id", 0)
+        seed = sc.get("seed", 0)
+        scenario_id = sc.get("scenario_id", "live_match")
+        scenario_hash = zlib.crc32(scenario_id.encode("utf-8")) & 0xFFFFFFFF
+
+        return {
+            "ball_x": bx, "ball_z": bz,
+            "striker_x": striker[0], "striker_z": striker[1],
+            "defender_x": defender[0], "defender_z": defender[1],
+            "team_size": team_size, "formation_id": formation_id,
+            "seed": seed, "nearest_tm": nearest_tm, "nearest_op": nearest_op,
+            "angle_goal": angle_goal,
+            "formation_w": formation_w, "formation_h": formation_h,
+            "scenario_hash": scenario_hash, "scenario_id": scenario_id,
+        }
+
+    def _log_episode_start(self):
+        feats = self._compute_episode_features()
+        line = (
+            f"EPISODE_START,{self.episode_id},"
+            f"{feats['ball_x']:.4f},{feats['ball_z']:.4f},"
+            f"{feats['striker_x']:.4f},{feats['striker_z']:.4f},"
+            f"{feats['defender_x']:.4f},{feats['defender_z']:.4f},"
+            f"{int(feats['team_size'])},{int(feats['formation_id'])},{int(feats['seed'])},"
+            f"{feats['nearest_tm']:.4f},{feats['nearest_op']:.4f},"
+            f"{feats['angle_goal']:.6f},{feats['formation_w']:.4f},{feats['formation_h']:.4f},"
+            f"{int(feats['scenario_hash'])},{feats['scenario_id']}"
+        )
+        try:
+            with open(self.log_path, "a") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
+
+    def _log_episode_end(self, outcome, elapsed):
+        line = f"EPISODE_END,{self.episode_id},{outcome},{elapsed:.4f}"
+        try:
+            with open(self.log_path, "a") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
+
+    # ── position resets ─────────────────────────────────────────────
 
     def _reset_positions(self, kickoff=False):
         self.ball_t.setSFVec3f(list(self.init_ball))
@@ -95,29 +331,40 @@ class SoccerSupervisor(Supervisor):
             r["rotation"].setSFRotation(list(init["rot"]))
         if kickoff:
             self.phase = "KICKOFF"
-            self.kickoff_timer = 1.5
+            self.kickoff_timer = KICKOFF_TIMER
             self.half_start_time = self.getTime()
             self.ball_owner = None
             self.owner_until = 0.0
             self.striker = {0: None, 1: None}
             self.last_switch = {0: self.getTime(), 1: self.getTime()}
 
+    # ── goal / out detection ────────────────────────────────────────
+
     def _check_goal_or_out(self):
         bx, by, bz = self.ball_t.getSFVec3f()
+        outcome = None
         if bx > self.goal_x and abs(bz) < self.goal_z_half:
             self.score["left"] += 1
             self.phase = "GOAL_LEFT"
-            self._reset_positions(kickoff=True)
-            return
-        if bx < -self.goal_x and abs(bz) < self.goal_z_half:
+            outcome = "GOAL_LEFT"
+        elif bx < -self.goal_x and abs(bz) < self.goal_z_half:
             self.score["right"] += 1
             self.phase = "GOAL_RIGHT"
-            self._reset_positions(kickoff=True)
-            return
-        if abs(bx) > self.half_length_x or abs(bz) > self.half_width_z:
+            outcome = "GOAL_RIGHT"
+        elif abs(bx) > self.half_length_x or abs(bz) > self.half_width_z:
             self.phase = "OUT"
+            outcome = "OUT"
+
+        if outcome is not None:
+            if self.data_collection_mode and self.in_episode:
+                elapsed = float(self.getTime()) - float(self.episode_start_time)
+                self._log_episode_end(outcome, elapsed)
+                self.in_episode = False
+                self.last_end_time = float(self.getTime())
+                self._advance_scenario()
             self._reset_positions(kickoff=True)
-            return
+
+    # ── role assignment (unchanged logic) ───────────────────────────
 
     def _names_for(self, rid, node):
         try:
@@ -131,15 +378,15 @@ class SoccerSupervisor(Supervisor):
     def _home_pos(self, team_id, player_id):
         sign = 1.0 if team_id == 0 else -1.0
         if player_id == 1:
-            return (2.2*sign, -0.8)
+            return (2.2 * sign, -0.8)
         if player_id == 2:
-            return (2.2*sign, 0.8)
-        return (2.6*sign, 0.0)
+            return (2.2 * sign, 0.8)
+        return (2.6 * sign, 0.0)
 
     def _cover_pos(self, team_id, ball):
         sign = 1.0 if team_id == 0 else -1.0
         bx, by = ball
-        tx = bx - (1.2*sign)
+        tx = bx - (1.2 * sign)
         if sign > 0 and tx < 0.0:
             tx = 0.2
         if sign < 0 and tx > 0.0:
@@ -148,14 +395,12 @@ class SoccerSupervisor(Supervisor):
         return (tx, ty)
 
     def _select_striker(self, team_id, ball, robot_states, t):
-        candidates = [r for r in robot_states if r["team_id"] == team_id and r["player_id"] != 0]
+        candidates = [r for r in robot_states
+                      if r["team_id"] == team_id and r["player_id"] != 0]
         if not candidates:
             return None
-        distances = []
-        for r in candidates:
-            d = self.d2(r["pos"], ball)
-            distances.append((d, r))
-        distances.sort(key=lambda x: x[0])
+        distances = sorted([(self.d2(r["pos"], ball), r) for r in candidates],
+                           key=lambda x: x[0])
         best = distances[0][1]
         cur = self.striker[team_id]
         if cur is None:
@@ -218,7 +463,8 @@ class SoccerSupervisor(Supervisor):
             remaining = [r for r in field if r["rid"] != striker_rid]
             defender = None
             if remaining:
-                homes = [(self.d2(r["pos"], self._home_pos(team_id, r["player_id"])), r) for r in remaining]
+                homes = [(self.d2(r["pos"], self._home_pos(team_id, r["player_id"])), r)
+                         for r in remaining]
                 homes.sort(key=lambda x: x[0])
                 defender = homes[0][1]
                 for k in defender["keys"]:
@@ -237,27 +483,9 @@ class SoccerSupervisor(Supervisor):
                     roles[k] = "GK"
         return roles, targets
 
-    @staticmethod
-    def _norm_angle(a):
-        while a > math.pi:
-            a -= 2.0 * math.pi
-        while a < -math.pi:
-            a += 2.0 * math.pi
-        return a
-
-    @staticmethod
-    def clamp(v, lo, hi):
-        return max(lo, min(hi, v))
+    # ── supervisor-assisted kick (unchanged logic) ──────────────────
 
     def _try_supervisor_kick(self, t, ball, robot_states):
-        """
-        Natural-looking, *safe* supervisor kick assist.
-
-        Key goals:
-        - Never lift the ball (no Y edits) to avoid destabilizing robots.
-        - Apply a *soft* impulse only when the ball is clearly in front of the striker.
-        - Avoid applying a kick when the ball is interpenetrating the robot (separation nudge on XZ only).
-        """
         for team_id in (0, 1):
             striker_rid = self.striker.get(team_id)
             if striker_rid is None:
@@ -265,41 +493,28 @@ class SoccerSupervisor(Supervisor):
             striker_state = next((r for r in robot_states if r["rid"] == striker_rid), None)
             if striker_state is None:
                 continue
-
-            # Cooldown per striker to prevent rapid-fire impulses
             last_k = float(self.last_kick_time.get(striker_rid, -1e9))
             if (t - last_k) < float(self.kick_cooldown):
                 continue
-
             sx, sz = striker_state["pos"]
             bx, bz = ball
             dx = bx - sx
             dz = bz - sz
             dist = math.hypot(dx, dz)
-
-            # Must be close enough to be a "kick", but not so close that the ball is inside the robot
             if dist > 0.55 or dist < 0.22:
                 continue
-
             facing = float(striker_state.get("facing", 0.0))
-
-            # Ball must be in front of the striker (in striker frame)
-            # forward component > 0 means "ahead"
             forward = math.cos(facing) * dx + math.sin(facing) * dz
             lateral = -math.sin(facing) * dx + math.cos(facing) * dz
             if forward < 0.18:
                 continue
             if abs(lateral) > 0.15:
                 continue
-
-            # Must be roughly facing opponent goal (keeps the match coherent)
             goal_x = self.goal_x if team_id == 0 else -self.goal_x
             ang_to_goal = math.atan2(0.0 - sz, goal_x - sx)
             rel = abs(self._norm_angle(ang_to_goal - facing))
-            if rel > 0.85:  # ~49 degrees
+            if rel > 0.85:
                 continue
-
-            # Direction toward goal with gentle lateral bias (prevents constant straight-line pinball)
             dir_x = math.cos(ang_to_goal)
             dir_z = math.sin(ang_to_goal)
             offz = self.clamp(bz - sz, -0.35, 0.35)
@@ -309,71 +524,43 @@ class SoccerSupervisor(Supervisor):
                 continue
             dir_x /= n
             dir_z /= n
-
-            # Separation nudge (XZ only) to avoid hard collision impulses when ball is too close
             bx3 = self.ball_t.getSFVec3f()
             curr_y = float(bx3[1])
-            sep_dx = bx3[0] - (sx)
-            sep_dz = bx3[2] - (sz)
+            sep_dx = bx3[0] - sx
+            sep_dz = bx3[2] - sz
             sep_d = math.hypot(sep_dx, sep_dz)
-            # If the ball is too close (or intersecting), only separate it this step.
-            # Applying velocity while intersecting can create a strong collision impulse and knock robots down.
             if sep_d < 0.26:
                 if sep_d < 1e-6:
                     away_x, away_z = dir_x, dir_z
                 else:
                     away_x, away_z = sep_dx / sep_d, sep_dz / sep_d
-                nudged = [float(bx3[0] + away_x * 0.18), curr_y, float(bx3[2] + away_z * 0.18)]
+                nudged = [float(bx3[0] + away_x * 0.18), curr_y,
+                          float(bx3[2] + away_z * 0.18)]
                 self.ball_t.setSFVec3f(nudged)
                 try:
                     self.ball_node.resetPhysics()
                 except Exception:
                     pass
-                self.last_kick_time[striker_rid] = t  # start cooldown
+                self.last_kick_time[striker_rid] = t
                 return
-
-            # Apply a soft velocity assist and cap current speed to keep it natural
             v = self.ball_node.getVelocity()
             curr_vx, curr_vz = float(v[0]), float(v[2])
             curr_speed = math.hypot(curr_vx, curr_vz)
-            # Soft kick speed target
-            target = float(self.kick_speed)
-            # Blend: don't instantly jump to target if ball already moving fast
-            if curr_speed < target:
-                add = (target - curr_speed)
-            else:
-                add = 0.0
-
+            target_spd = float(self.kick_speed)
+            add = max(0.0, target_spd - curr_speed)
             new_vx = curr_vx + float(dir_x) * add
             new_vz = curr_vz + float(dir_z) * add
-            # Absolute cap
             cap = float(self.kick_speed_cap)
             speed2 = math.hypot(new_vx, new_vz)
             if speed2 > cap and speed2 > 1e-6:
                 new_vx = new_vx / speed2 * cap
                 new_vz = new_vz / speed2 * cap
-
             self.ball_node.setVelocity([new_vx, 0.0, new_vz, 0.0, 0.0, 0.0])
-
             self.last_kick_time[striker_rid] = t
             self.ball_owner = striker_rid
             self.owner_until = t + self.owner_hold
 
-    def _is_fallen(self, rot):
-        """Heuristic: upright NAO rotates mostly around Y axis; fallen has X/Z axis component."""
-        ax, ay, az, angle = rot
-        if abs(ay) < 0.65 and (abs(ax) > 0.25 or abs(az) > 0.25):
-            return True
-        if abs(angle) > 1.2 and (abs(ax) > 0.2 or abs(az) > 0.2):
-            return True
-        return False
-
-    def _recover_fallen(self, t):
-        """
-        Recovery is handled by each robot's controller (StandUp motion).
-        We avoid supervisor teleport-style recovery because it looks glitchy.
-        """
-        return
+    # ── broadcast ───────────────────────────────────────────────────
 
     def _broadcast_customdata(self):
         t = float(self.getTime())
@@ -390,10 +577,10 @@ class SoccerSupervisor(Supervisor):
             "ball_owner": None,
             "owner_until": 0.0,
             "roles": {},
-            "targets": {}
-            ,"half": int(self.half)
-            ,"time_in_half": float(max(0.0, t - float(self.half_start_time)))
-            ,"half_duration": float(self.half_duration)
+            "targets": {},
+            "half": int(self.half),
+            "time_in_half": float(max(0.0, t - float(self.half_start_time))),
+            "half_duration": float(self.half_duration),
         }
         for rid, r in self.robots.items():
             node = r["node"]
@@ -408,11 +595,9 @@ class SoccerSupervisor(Supervisor):
                 "player_id": r["player_id"],
                 "pos": pos,
                 "facing": facing,
-                "keys": keys
+                "keys": keys,
             })
         roles, targets = self._assign_roles(t, ball, robot_states)
-
-        # After striker selection, try an assisted kick
         if self.phase == "PLAY":
             self._try_supervisor_kick(t, ball, robot_states)
         world["roles"] = roles
@@ -423,11 +608,22 @@ class SoccerSupervisor(Supervisor):
         for rid, r in self.robots.items():
             r["customData"].setSFString(payload)
 
+    # ── data-collection episode management ──────────────────────────
+
+    def _update_data_collection(self):
+        now = float(self.getTime())
+        if self.in_episode:
+            return
+        if (now - self.last_end_time) >= EPISODE_START_DELAY and self.phase == "PLAY":
+            self.episode_id += 1
+            self.episode_start_time = now
+            self._log_episode_start()
+            self.in_episode = True
+
+    # ── main loop ───────────────────────────────────────────────────
+
     def run(self):
         while self.step(self.ts) != -1:
-            # Keep the match flowing: recover robots that stay fallen.
-            self._recover_fallen(float(self.getTime()))
-
             if self.kickoff_timer > 0:
                 self.kickoff_timer -= self.ts / 1000.0
                 if self.kickoff_timer <= 0:
@@ -435,7 +631,6 @@ class SoccerSupervisor(Supervisor):
                     self.phase = "PLAY"
                     self.half_start_time = self.getTime()
 
-            # Match clock state machine
             if self.phase == "PLAY":
                 t = float(self.getTime())
                 if (t - float(self.half_start_time)) >= self.half_duration:
@@ -453,11 +648,15 @@ class SoccerSupervisor(Supervisor):
                     self.half = 2
                     self.break_start_time = None
                     self._reset_positions(kickoff=True)
-                    # kickoff will transition to PLAY automatically
 
             if self.phase == "PLAY":
                 self._check_goal_or_out()
+
+            if self.data_collection_mode:
+                self._update_data_collection()
+
             self._broadcast_customdata()
+
 
 robot = SoccerSupervisor()
 robot.run()

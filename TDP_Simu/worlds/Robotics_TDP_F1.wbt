@@ -1,0 +1,115 @@
+#VRML_SIM R2025a utf8
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+IMPORTABLE EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/samples/contests/robocup/protos/RobocupSoccerField.proto"
+IMPORTABLE EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/robots/softbank/nao/protos/Nao.proto"
+IMPORTABLE EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/balls/protos/RobocupSoccerBall.proto"
+
+WorldInfo {
+}
+Viewpoint {
+  orientation -0.47987603421163477 0.4547585688445202 0.7502757065584608 1.8686980054995252
+  position -0.03301786937006057 -5.882258350610074 10.68039548739237
+}
+TexturedBackground {
+  texture "stadium"
+}
+TexturedBackgroundLight {
+}
+RobocupSoccerField {
+  translation 0.29 0 0
+}
+DEF Supervisor Robot {
+  name "Supervisor"
+  controller "TDP_Supervisor"
+  supervisor TRUE
+}
+DEF LoggerSupervisor Robot {
+  name "LoggerSupervisor"
+  controller "TDP_Logger"
+  supervisor TRUE
+}
+DEF BALL RobocupSoccerBall {
+  translation 0.29 0 0.07
+  name "BALL"
+}
+DEF NAO7 Nao {
+  translation 0.62 -1.32679e-07 0.334
+  rotation 0 0 1 3.14159
+  name "NAO(7)"
+  version "V4 (blue)"
+  controller "main_controller"
+  controllerArgs [
+    "3 1"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO6 Nao {
+  translation 2.41 -2.97 0.334
+  rotation 0 0 1 3.14159
+  name "NAO(6)"
+  version "V4 (blue)"
+  controller "main_controller"
+  controllerArgs [
+    "2 1"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO5 Nao {
+  translation 2.35 1.86 0.334
+  rotation 0 0 1 3.14159
+  name "NAO(5)"
+  version "V4 (blue)"
+  controller "main_controller"
+  controllerArgs [
+    "1 1"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO4 Nao {
+  translation 6.52 -0.12 0.334
+  rotation 0 0 1 3.14159
+  name "NAO(4)"
+  version "V4 (blue)"
+  controller "main_controller"
+  controllerArgs [
+    "0 1"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO3 Nao {
+  translation -2.5 -2.74 0.334
+  name "NAO(2)"
+  controller "main_controller"
+  controllerArgs [
+    "3 0"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO2 Nao {
+  translation -0.05 0 0.334
+  name "NAO(3)"
+  controller "main_controller"
+  controllerArgs [
+    "2 0"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO1 Nao {
+  translation -2.6 1.83 0.334
+  name "NAO(1)"
+  controller "main_controller"
+  controllerArgs [
+    "1 0"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}
+DEF NAO0 Nao {
+  translation -6.20616 -0.073964 0.189661
+  controller "main_controller"
+  controllerArgs [
+    "0 0"
+  ]
+  customData "{\"ball\":[0.2848033686429996,0.07967721421493998],\"robots\":{\"NAO\":{\"pos\":[-6.206076060095552,0.3426266824050623],\"facing\":0.00025309861761030393},\"NAO(1)\":{\"pos\":[-2.5999160129381162,0.34264096020353896],\"facing\":0.0002531793512043658},\"NAO(3)\":{\"pos\":[-0.04991601293811144,0.34264096020353935],\"facing\":0.0002531793512305197},\"NAO(2)\":{\"pos\":[-2.499916012938112,0.34264096020353946],\"facing\":0.0002531793512264327},\"NAO(4)\":{\"pos\":[6.519890747417901,0.3426682034051608],\"facing\":0.0},\"NAO(5)\":{\"pos\":[2.3498907474179003,0.3426682034051606],\"facing\":0.0},\"NAO(6)\":{\"pos\":[2.4098907474179017,0.3426682034051607],\"facing\":0.0},\"NAO(7)\":{\"pos\":[0.619890747417903,0.3426682034051606],\"facing\":0.0}},\"score\":{\"left\":0,\"right\":0},\"phase\":\"KICKOFF\",\"goal_x\":6.6}"
+}

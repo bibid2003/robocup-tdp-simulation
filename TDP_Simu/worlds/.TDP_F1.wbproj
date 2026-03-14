@@ -1,0 +1,26 @@
+Webots Project File version R2025a
+perspectives: 000000ff00000000fd000000020000000100000468000004cefc0200000001fb0000001400540065007800740045006400690074006f0072000000001b000004ce0000004200ffffff0000000300000a00000000dcfc0100000001fc0000000000000a000000006900fffffffa000000000100000002fb0000001a0043006f006e0073006f006c00650041006c006c0041006c006c0100000000ffffffff0000006900fffffffb0000001a0043006f006e0073006f006c00650041006c006c0041006c006c0100000000ffffffff000000000000000000000a00000004ce00000001000000020000000100000008fc00000000
+simulationViewPerspectives: 000000ff0000000100000002000001a5000003ef0100000002010000000101
+sceneTreePerspectives: 000000ff0000000100000003000000240000048e000000fa0100000002010000000201
+maximizedDockId: -1
+centralWidgetVisible: 1
+orthographicViewHeight: 1
+textFiles: -1
+globalOptionalRendering: AllBoundingObjects
+consoles: Console:All:All
+renderingDevicePerspectives: NAO(1):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(1):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(2):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(2):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(3):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(3):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(4):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(4):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(5):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(5):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(6):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(6):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO(7):CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO(7):CameraTop;1;1;0;0
+renderingDevicePerspectives: NAO:CameraBottom;1;1;0;0
+renderingDevicePerspectives: NAO:CameraTop;1;1;0;0

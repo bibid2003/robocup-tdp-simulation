@@ -39,11 +39,11 @@ class Player(Robot):
         
         # Initialize devices
         self._init_devices()
-        
-        # Collision detection state
-        self.ignore_sonar = False  # when True, sonar avoidance is disabled (useful when approaching ball)
+
+        self.ignore_sonar = False
+        self.ignore_bumpers = False
         self.last_standup_time = -1e9
-        self.standup_cooldown = STANDUP_COOLDOWN  # seconds
+        self.standup_cooldown = STANDUP_COOLDOWN
         self.bumped_left = False
         self.bumped_right = False
         self.is_close_left = False
@@ -106,22 +106,24 @@ class Player(Robot):
         if cd:
             try:
                 self.world = json.loads(cd)
-                if not hasattr(self, "_debug_worldstate_printed"):
-                    self._debug_worldstate_printed = True
-                    print("WORLD STATE RECEIVED keys:", self.world.keys())
-                    print("PHASE:", self.world.get("phase", None))
-                    print("BALL:", self.world.get("ball", None))
-                if self.robot_name in self.world["robots"]:
-                    robot_data = self.world["robots"][self.robot_name]
-                    pos = robot_data["pos"]
-                    facing = robot_data["facing"]
-                    self.my_pose = Pose2D(pos[0], pos[1], facing)
-                    self.ball_pos = self.world["ball"]
-                    #print(f"Updated world state for {self.robot_name}")
-                
+                found = False
+                robots = self.world.get("robots", {})
+                for try_name in [self.robot_name,
+                                 self.robot_name.replace("(", "").replace(")", ""),
+                                 f"NAO{self.team_id * 4 + self.player_id}"]:
+                    if try_name in robots:
+                        robot_data = robots[try_name]
+                        pos = robot_data["pos"]
+                        facing = robot_data["facing"]
+                        self.my_pose = Pose2D(pos[0], pos[1], facing)
+                        self.ball_pos = self.world["ball"]
+                        found = True
+                        break
+                if not found and not hasattr(self, "_name_warn_printed"):
+                    self._name_warn_printed = True
+                    print(f"[{self.robot_name}] WARNING: not found in world robots dict!")
                 return True
             except Exception as e:
-                print(f"Error parsing world data: {e}")
                 self.world = None
         return False
 
@@ -168,89 +170,146 @@ class Player(Robot):
         self.bumped_right = False
         self.is_close_left = False
         self.is_close_right = False
-        
+
         motion.play()
-        
-        # Play motion until complete or obstacle detected
+
+        no_interrupt = (motion == self.shoot_motion or
+                        motion == self.stand_up_from_front_motion)
+
         while not motion.isOver():
             self.step(self.SIMULATION_STEP)
             self.update_world_state()
-            
-            # Check bumpers
-            self.bumped_left = (self.lf_bumper_right.getValue() == 1 or 
-                               self.lf_bumper_left.getValue() == 1)
-            self.bumped_right = (self.rf_bumper_right.getValue() == 1 or 
-                                self.rf_bumper_left.getValue() == 1)
-            
-            # Check sonar (optionally ignored when approaching ball)
+
+            if not self.ignore_bumpers:
+                self.bumped_left = (self.lf_bumper_right.getValue() == 1 or
+                                   self.lf_bumper_left.getValue() == 1)
+                self.bumped_right = (self.rf_bumper_right.getValue() == 1 or
+                                    self.rf_bumper_left.getValue() == 1)
+            else:
+                self.bumped_left = False
+                self.bumped_right = False
+
             if not self.ignore_sonar:
                 self.is_close_right = self.sonar_right.getValue() < SONAR_OBSTACLE_DIST
                 self.is_close_left = self.sonar_left.getValue() < SONAR_OBSTACLE_DIST
             else:
                 self.is_close_right = False
                 self.is_close_left = False
-            
-            # Stop if obstacle detected (but never interrupt shoot/stand-up)
-            if (motion != self.shoot_motion and motion != self.stand_up_from_front_motion):
-                if (self.bumped_left or self.bumped_right or self.is_close_left or self.is_close_right):
+
+            if not no_interrupt:
+                if (self.bumped_left or self.bumped_right or
+                        self.is_close_left or self.is_close_right):
                     break
-        
-        # Handle collision avoidance
+
         if not motion.isOver():
-            # Don't stop side step, shoot, or stand-up motions
-            if (motion != self.side_step_right_motion and 
-                motion != self.side_step_left_motion and 
-                motion != self.shoot_motion and 
-                motion != self.stand_up_from_front_motion):
+            no_stop = (motion == self.side_step_right_motion or
+                       motion == self.side_step_left_motion or
+                       motion == self.shoot_motion or
+                       motion == self.stand_up_from_front_motion)
+            if not no_stop:
                 motion.stop()
-                
-                # Collision avoidance maneuvers
+
                 if self.is_close_left:
-                    print("Close Left - avoiding")
-                    self.play_motion(self.backwards_motion)
                     self.play_motion(self.side_step_right_motion)
                 elif self.is_close_right:
-                    print("Close Right - avoiding")
-                    self.play_motion(self.backwards_motion)
                     self.play_motion(self.side_step_left_motion)
-                elif self.bumped_right and motion != self.shoot_motion:
-                    print("Bumped Left - avoiding")
+                elif self.bumped_right:
                     self.play_motion(self.side_step_left_motion)
-                elif self.bumped_left and motion != self.shoot_motion:
-                    print("Bumped Right - avoiding")
+                elif self.bumped_left:
                     self.play_motion(self.side_step_right_motion)
     
-    def get_up_if_necessary(self):
-        """
-        If the robot is tipped over, play the stand-up motion.
-
-        The previous condition compared against pi, which never triggers because
-        roll/pitch are typically within [-pi, pi]. We use a practical threshold
-        and a cooldown to avoid spamming the motion.
-        """
+    def is_fallen(self):
+        """Return True if the robot is tipped beyond the threshold."""
         rpy = self.inertial_unit.getRollPitchYaw()
         roll = float(rpy[0])
         pitch = float(rpy[1])
+        return (abs(roll) > STANDUP_TILT_THRESHOLD) or (abs(pitch) > STANDUP_TILT_THRESHOLD)
 
-        tipped = (abs(roll) > STANDUP_TILT_THRESHOLD) or (abs(pitch) > STANDUP_TILT_THRESHOLD)
-        if not tipped:
-            return
+    def _get_fall_direction(self):
+        """Return 'front', 'back', or 'side' based on inertial readings."""
+        rpy = self.inertial_unit.getRollPitchYaw()
+        roll = float(rpy[0])
+        pitch = float(rpy[1])
+        if abs(pitch) >= abs(roll):
+            return "front" if pitch > 0 else "back"
+        return "side"
+
+    def get_up_if_necessary(self):
+        """
+        If the robot is tipped over, attempt recovery.
+        For front falls: play StandUpFromFront directly.
+        For back/side falls: try TurnLeft180 to roll onto front, then
+        StandUpFromFront.  The supervisor safety net will reset the robot
+        if these attempts fail after several seconds.
+        Returns True while actively performing recovery.
+        """
+        if self.getTime() < 1.0:
+            return False
+
+        if not self.is_fallen():
+            return False
 
         now = self.getTime()
         if (now - float(self.last_standup_time)) < float(self.standup_cooldown):
-            return
+            return False
 
-        # Only trigger if no motion is currently running
-        if self.stand_up_from_front_motion.isOver():
+        if not self.stand_up_from_front_motion.isOver():
+            return False
+
+        direction = self._get_fall_direction()
+
+        if direction == "front":
             self.play_motion(self.stand_up_from_front_motion)
-            self.last_standup_time = now
-            # Optional debug:
-            # print(f"[P{self.player_id}] StandUp triggered (roll={roll:.2f}, pitch={pitch:.2f})")
+        else:
+            self.play_motion(self.turn_left_180_motion)
+            for _ in range(5):
+                self.step(self.SIMULATION_STEP)
+            if self.is_fallen():
+                self.play_motion(self.stand_up_from_front_motion)
+
+        self.last_standup_time = self.getTime()
+        return True
+
+    def track_ball_with_head(self):
+        """Point the head toward the ball so the robot visually tracks it."""
+        ball_dir = self.get_ball_direction()
+        if ball_dir == self.UNKNOWN:
+            self.head_yaw.setPosition(0.0)
+            self.head_pitch.setPosition(0.0)
+            return
+        yaw = self.clamp(float(ball_dir), -2.0, 2.0)
+        self.head_yaw.setPosition(yaw)
+        ball_dist = self.get_ball_distance()
+        if ball_dist != self.UNKNOWN and ball_dist < 1.0:
+            self.head_pitch.setPosition(0.35)
+        else:
+            self.head_pitch.setPosition(0.10)
+
+    def face_ball(self):
+        """Turn the robot's whole body to face the ball -- like a real
+        player watching the game when not actively running somewhere."""
+        ball_dir = self.get_ball_direction()
+        if ball_dir == self.UNKNOWN:
+            return
+        if abs(ball_dir) < 0.8:
+            return
+        if abs(ball_dir) > 2.5:
+            self.play_motion(self.turn_left_180_motion)
+        elif abs(ball_dir) > 0.85:
+            if ball_dir > 0:
+                self.play_motion(self.turn_left_60_motion)
+            else:
+                self.play_motion(self.turn_right_60_motion)
+        elif ball_dir > 0:
+            self.play_motion(self.turn_left_40_motion)
+        else:
+            self.play_motion(self.turn_right_40_motion)
 
     def run_step(self):
         """Advance one simulation step, refresh world state, and return step() result."""
         r = self.step(self.SIMULATION_STEP)
         self.update_world_state()
+        self.track_ball_with_head()
         return r
     
     def sleep_steps(self, steps):

@@ -31,6 +31,8 @@ import io
 import json
 import os
 import sys
+import glob
+import re
 
 import numpy as np
 import matplotlib
@@ -200,49 +202,104 @@ def get_importances_from_models(clf, reg):
 #  Log parsing for outcome analysis
 # ---------------------------------------------------------------------------
 
-def parse_log(log_path):
+_SCENARIO_RE = re.compile(
+    r"^(ts(?P<team>\d+)_f(?P<form>\d+)_gx(?P<gx>\d+)_gz(?P<gz>\d+)_s(?P<seed>\d+))$"
+)
+
+
+def _parse_scenario_label(label):
+    match = _SCENARIO_RE.match(label)
+    if not match:
+        return None
+    return {
+        "scenario_id": match.group(1),
+        "team_size": int(match.group("team")),
+        "formation_id": int(match.group("form")),
+        "gx": int(match.group("gx")),
+        "gz": int(match.group("gz")),
+        "seed": int(match.group("seed")),
+    }
+
+
+def resolve_log_paths(log_arg, script_dir):
+    """Return a list of log paths from a single arg (file, glob, or CSV list)."""
+    if not log_arg:
+        log_arg = "game_stats*.log"
+
+    # Comma-separated list
+    if "," in log_arg:
+        paths = []
+        for part in log_arg.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if not os.path.isabs(part):
+                part = os.path.join(script_dir, part)
+            paths.extend(glob.glob(part) if any(ch in part for ch in "*?[") else [part])
+        return [p for p in paths if os.path.isfile(p)]
+
+    if not os.path.isabs(log_arg):
+        log_arg = os.path.join(script_dir, log_arg)
+
+    if any(ch in log_arg for ch in "*?["):
+        return [p for p in glob.glob(log_arg) if os.path.isfile(p)]
+
+    return [log_arg] if os.path.isfile(log_arg) else []
+
+
+def parse_logs(log_paths):
     """
-    Parse game_stats.log into DataFrame-like structure.
-    Returns list of dicts with Ball_X, Ball_Z, outcome, is_goal.
+    Parse game_stats logs into records. Returns list of dicts with
+    positions, outcome, time_elapsed, and scenario metadata.
     """
-    starts = {}
     records = []
+    for log_path in log_paths:
+        starts = {}
+        if not os.path.isfile(log_path):
+            continue
 
-    if not os.path.isfile(log_path):
-        return records
+        with open(log_path, "r") as f:
+            for line_no, raw_line in enumerate(f, start=1):
+                line = raw_line.strip()
+                if not line:
+                    continue
 
-    with open(log_path, "r") as f:
-        for line_no, raw_line in enumerate(f, start=1):
-            line = raw_line.strip()
-            if not line:
-                continue
+                parts = line.split(",")
 
-            parts = line.split(",")
+                try:
+                    if parts[0] == "EPISODE_START" and len(parts) >= 8:
+                        eid = int(parts[1])
+                        scenario_label = parts[-1].strip() if parts else ""
+                        scenario_meta = _parse_scenario_label(scenario_label) or {}
+                        starts[eid] = {
+                            "episode_id": eid,
+                            "Ball_X": float(parts[2]),
+                            "Ball_Z": float(parts[3]),
+                            "Striker_X": float(parts[4]), "Striker_Z": float(parts[5]),
+                            "Defender_X": float(parts[6]), "Defender_Z": float(parts[7]),
+                            "Team_Size": float(parts[8]) if len(parts) > 8 else None,
+                            "Formation_ID": float(parts[9]) if len(parts) > 9 else None,
+                            "Scenario_Seed": float(parts[10]) if len(parts) > 10 else None,
+                            "scenario_label": scenario_label,
+                            "scenario_id": scenario_meta.get("scenario_id", scenario_label),
+                            "scenario_team_size": scenario_meta.get("team_size"),
+                            "scenario_formation_id": scenario_meta.get("formation_id"),
+                            "scenario_seed": scenario_meta.get("seed"),
+                            "log_file": os.path.basename(log_path),
+                        }
 
-            try:
-                if parts[0] == "EPISODE_START" and len(parts) >= 8:
-                    eid = int(parts[1])
-                    starts[eid] = {
-                        "episode_id": eid,
-                        "Ball_X": float(parts[2]),
-                        "Ball_Z": float(parts[3]),
-                        "Striker_X": float(parts[4]), "Striker_Z": float(parts[5]),
-                        "Defender_X": float(parts[6]), "Defender_Z": float(parts[7]),
-                        "Team_Size": float(parts[8]) if len(parts) > 8 else 1.0,
-                    }
-
-                elif parts[0] == "EPISODE_END" and len(parts) >= 4:
-                    eid = int(parts[1])
-                    outcome = parts[2]
-                    elapsed = float(parts[3])
-                    if eid in starts:
-                        row = dict(starts[eid])
-                        row["outcome"] = outcome
-                        row["time_elapsed"] = elapsed
-                        row["is_goal"] = 1 if outcome in ("GOAL_LEFT", "GOAL_RIGHT") else 0
-                        records.append(row)
-            except (ValueError, IndexError):
-                continue
+                    elif parts[0] == "EPISODE_END" and len(parts) >= 4:
+                        eid = int(parts[1])
+                        outcome = parts[2]
+                        elapsed = float(parts[3])
+                        if eid in starts:
+                            row = dict(starts[eid])
+                            row["outcome"] = outcome
+                            row["time_elapsed"] = elapsed
+                            row["is_goal"] = 1 if outcome in ("GOAL_LEFT", "GOAL_RIGHT") else 0
+                            records.append(row)
+                except (ValueError, IndexError):
+                    continue
 
     return records
 
@@ -386,22 +443,118 @@ def plot_scenario_failure_heatmap(records):
     return fig
 
 
+def compute_scenario_stats(records, filter_team_size=None, filter_formation_id=None):
+    """Aggregate derived stats per scenario_id."""
+    from collections import defaultdict
+
+    buckets = defaultdict(list)
+    for r in records:
+        team_size = r.get("scenario_team_size")
+        formation_id = r.get("scenario_formation_id")
+
+        if filter_team_size is not None and team_size != filter_team_size:
+            continue
+        if filter_formation_id is not None and formation_id != filter_formation_id:
+            continue
+        if r.get("scenario_id") is None:
+            continue
+
+        buckets[r["scenario_id"]].append(r)
+
+    stats = []
+    for scenario_id, items in buckets.items():
+        times = np.array([i["time_elapsed"] for i in items], dtype=float)
+        goals = np.array([i["is_goal"] for i in items], dtype=float)
+        episodes = len(items)
+        stats.append({
+            "scenario_id": scenario_id,
+            "team_size": items[0].get("scenario_team_size"),
+            "formation_id": items[0].get("scenario_formation_id"),
+            "seed": items[0].get("scenario_seed"),
+            "episodes": episodes,
+            "goal_rate": float(goals.mean()) if episodes else 0.0,
+            "avg_time": float(times.mean()) if episodes else 0.0,
+            "median_time": float(np.median(times)) if episodes else 0.0,
+            "min_time": float(times.min()) if episodes else 0.0,
+            "max_time": float(times.max()) if episodes else 0.0,
+        })
+
+    stats.sort(key=lambda s: s["episodes"], reverse=True)
+    return stats
+
+
+def plot_scenario_metric_bar(stats, metric_key, title, ylabel, max_scenarios=30):
+    """Bar chart for a scenario metric (goal_rate, avg_time, etc.)."""
+    if not stats:
+        return None
+
+    subset = stats[:max_scenarios]
+    labels = [s["scenario_id"] for s in subset]
+    values = [s[metric_key] for s in subset]
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+    ax.bar(labels, values, color="#60a5fa")
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.tick_params(axis="x", rotation=45)
+    fig.tight_layout()
+    return fig
+
+
+def build_scenario_stats_table(stats, filter_team_size=None, filter_formation_id=None, max_rows=50):
+    if not stats:
+        return "<p>No scenario stats available for the selected filter.</p>"
+
+    rows = []
+    header_note = ""
+    if filter_team_size is not None or filter_formation_id is not None:
+        header_note = f" (filtered to team_size={filter_team_size}, formation_id={filter_formation_id})"
+
+    for item in stats[:max_rows]:
+        rows.append(
+            "<tr>"
+            f"<td>{item['scenario_id']}</td>"
+            f"<td>{item['episodes']}</td>"
+            f"<td>{item['goal_rate']:.3f}</td>"
+            f"<td>{item['avg_time']:.2f}</td>"
+            f"<td>{item['median_time']:.2f}</td>"
+            f"<td>{item['min_time']:.2f}</td>"
+            f"<td>{item['max_time']:.2f}</td>"
+            "</tr>"
+        )
+
+    return (
+        f"<p>Scenario stats{header_note} (top {min(len(stats), max_rows)} by episode count).</p>"
+        "<table>"
+        "<tr><th>Scenario</th><th>Episodes</th><th>Goal Rate</th><th>Avg Time</th>"
+        "<th>Median Time</th><th>Min Time</th><th>Max Time</th></tr>"
+        + "".join(rows) +
+        "</table>"
+    )
+
+
 # ---------------------------------------------------------------------------
 #  HTML report
 # ---------------------------------------------------------------------------
 
-def build_html_report(plots):
-    """Build HTML report with embedded base64 PNG images."""
+def build_html_report(section_data):
+    """Build HTML report with embedded base64 PNG images and optional HTML blocks."""
     sections = []
-    for title, b64 in plots:
-        if b64 is None:
+    for item in section_data:
+        title = item.get("title", "")
+        b64 = item.get("image")
+        html_block = item.get("html")
+        if b64 is None and not html_block:
             continue
-        sections.append(f"""
-        <div class="section">
-            <h2>{title}</h2>
-            <img src="data:image/png;base64,{b64}" alt="{title}" />
-        </div>
-        """)
+        img_html = f"<img src=\"data:image/png;base64,{b64}\" alt=\"{title}\" />" if b64 else ""
+        html_html = html_block or ""
+        sections.append(
+            f"<div class=\"section\">"
+            f"<h2>{title}</h2>"
+            f"{img_html}"
+            f"{html_html}"
+            "</div>"
+        )
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -415,6 +568,10 @@ def build_html_report(plots):
         h2 {{ color: #94a3b8; margin-top: 2rem; }}
         .section {{ margin-bottom: 2rem; }}
         .section img {{ max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }}
+        table {{ width: 100%; border-collapse: collapse; margin-top: 1rem; }}
+        th, td {{ border: 1px solid #334155; padding: 0.4rem 0.6rem; text-align: left; }}
+        th {{ background: #111827; color: #e2e8f0; }}
+        td {{ background: #0f172a; color: #cbd5f5; }}
     </style>
 </head>
 <body>
@@ -448,7 +605,19 @@ def main():
     parser.add_argument(
         "--log-file",
         default=None,
-        help="Log file for outcome analysis (game_stats.log format)",
+        help="Log file(s) for outcome analysis (file, glob, or CSV list). Default: game_stats*.log",
+    )
+    parser.add_argument(
+        "--filter-team-size",
+        type=int,
+        default=None,
+        help="Filter scenario stats to team_size (e.g. 1)",
+    )
+    parser.add_argument(
+        "--filter-formation-id",
+        type=int,
+        default=None,
+        help="Filter scenario stats to formation_id (e.g. 1)",
     )
     args = parser.parse_args()
 
@@ -456,14 +625,9 @@ def main():
     model_dir = os.path.join(script_dir, args.model_dir) if not os.path.isabs(args.model_dir) else args.model_dir
     output_path = os.path.join(script_dir, args.output) if not os.path.isabs(args.output) else args.output
 
-    # Resolve log path
-    log_path = args.log_file
-    if log_path is None:
-        log_path = os.path.join(script_dir, "game_stats.log")
-    elif not os.path.isabs(log_path):
-        log_path = os.path.join(script_dir, log_path)
+    log_paths = resolve_log_paths(args.log_file, script_dir)
 
-    plots = []
+    sections = []
 
     # --- Load models ---
     print("[INFO] Loading trained models …")
@@ -482,7 +646,7 @@ def main():
 
     if imp_clf is not None or imp_reg is not None:
         fig = plot_feature_importance(names, imp_clf, imp_reg)
-        plots.append(("Feature Importance", fig_to_base64(fig)))
+        sections.append({"title": "Feature Importance", "image": fig_to_base64(fig)})
         plt.close(fig)
 
     # --- Overall heatmaps (team_size=1) ---
@@ -493,11 +657,11 @@ def main():
     time_pred = reg.predict(grid_flat).reshape(XX.shape)
 
     fig1 = plot_goal_probability_heatmap(XX, ZZ, prob)
-    plots.append(("Overall Goal Probability Heatmap", fig_to_base64(fig1)))
+    sections.append({"title": "Overall Goal Probability Heatmap", "image": fig_to_base64(fig1)})
     plt.close(fig1)
 
     fig2 = plot_time_to_score_heatmap(XX, ZZ, time_pred)
-    plots.append(("Overall Time-to-Score Heatmap", fig_to_base64(fig2)))
+    sections.append({"title": "Overall Time-to-Score Heatmap", "image": fig_to_base64(fig2)})
     plt.close(fig2)
 
     # --- Per-team-size heatmaps ---
@@ -510,27 +674,59 @@ def main():
             XX_ts, ZZ_ts, prob_ts,
             title=f"Goal Probability (Team Size = {team_size})"
         )
-        plots.append((f"Goal Probability (Team Size = {team_size})", fig_to_base64(fig_goal)))
+        sections.append({"title": f"Goal Probability (Team Size = {team_size})", "image": fig_to_base64(fig_goal)})
         plt.close(fig_goal)
 
     # --- Outcome analysis from log ---
-    records = parse_log(log_path)
+    records = parse_logs(log_paths)
     if records:
-        print(f"[INFO] Parsed {len(records)} episodes from log for outcome analysis.")
+        print(f"[INFO] Parsed {len(records)} episodes from logs for outcome analysis.")
 
         fig_out = plot_outcome_distribution(records)
-        plots.append(("Outcome Distribution", fig_to_base64(fig_out)))
+        sections.append({"title": "Outcome Distribution", "image": fig_to_base64(fig_out)})
         plt.close(fig_out)
 
         fig_fail = plot_scenario_failure_heatmap(records)
         if fig_fail is not None:
-            plots.append(("Scenario Failure Heatmap (OUT vs GOAL)", fig_to_base64(fig_fail)))
+            sections.append({"title": "Scenario Failure Heatmap (OUT vs GOAL)", "image": fig_to_base64(fig_fail)})
             plt.close(fig_fail)
+
+        scenario_stats = compute_scenario_stats(
+            records,
+            filter_team_size=args.filter_team_size,
+            filter_formation_id=args.filter_formation_id,
+        )
+        table_html = build_scenario_stats_table(
+            scenario_stats,
+            filter_team_size=args.filter_team_size,
+            filter_formation_id=args.filter_formation_id,
+        )
+        sections.append({"title": "Scenario Stats", "html": table_html})
+
+        fig_goal_rate = plot_scenario_metric_bar(
+            scenario_stats,
+            "goal_rate",
+            "Goal Rate per Scenario (Top by Episodes)",
+            "Goal Rate",
+        )
+        if fig_goal_rate is not None:
+            sections.append({"title": "Scenario Goal Rate", "image": fig_to_base64(fig_goal_rate)})
+            plt.close(fig_goal_rate)
+
+        fig_avg_time = plot_scenario_metric_bar(
+            scenario_stats,
+            "avg_time",
+            "Average Episode Length per Scenario (Top by Episodes)",
+            "Average Time (s)",
+        )
+        if fig_avg_time is not None:
+            sections.append({"title": "Scenario Avg Episode Length", "image": fig_to_base64(fig_avg_time)})
+            plt.close(fig_avg_time)
     else:
-        print("[WARN] No log data for outcome analysis. Use --log-file to specify a log.")
+        print("[WARN] No log data for outcome analysis. Use --log-file to specify logs.")
 
     # --- Write HTML ---
-    html = build_html_report(plots)
+    html = build_html_report(sections)
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(html)

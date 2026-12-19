@@ -13,6 +13,7 @@ import zlib
 
 APPROACH_THRESHOLD = 0.5
 STRIKER_APPROACH_WINDOW = 4.0
+AGGRESSION_NEAR_BALL_DIST = 0.6
 
 
 def _repo_root():
@@ -57,16 +58,28 @@ class LoggerSupervisor(Supervisor):
         # Logging
         self.log_path = os.path.join(_repo_root(), "game_stats.log")
         self._prepare_log_file(self.log_path)
+        self.aggression_log_path = os.path.join(_repo_root(), "aggression_stats.log")
+        self._prepare_log_file(self.aggression_log_path)
         self.episode_id = 0
         self.episode_start_time = None
         self.in_episode = False
         self.last_end_time = -1e9
         self.start_delay = EPISODE_START_DELAY
+        self.max_episodes = 100
+        self.completed_episodes = 0
+        self.episode_timeout = 600.0  # 10 min max per episode
 
         # Behavior evaluation tracking per episode
         self._approach_time_striker = -1.0
         self._approach_time_defender = -1.0
         self._approach_time_gk = -1.0
+
+        # Aggression metrics (per-episode accumulators)
+        self._striker_prev_pos = None
+        self._striker_dist_sum = 0.0
+        self._striker_speed_samples = 0
+        self._time_near_ball = 0.0
+        self._time_attacking_half = 0.0
 
     def _load_scenario_config(self):
         """Load scenario_config.json and return metadata for matching. Returns list of scenario dicts."""
@@ -119,8 +132,9 @@ class LoggerSupervisor(Supervisor):
 
     @staticmethod
     def xz(vec3):
-        x, _, z = vec3
-        return [float(x), float(z)]
+        """Extract 2D field position from Webots vec3 (Z-up: X=along, Y=across, Z=up)."""
+        x, y, z = vec3
+        return [float(x), float(y)]
 
     @staticmethod
     def d2(a, b):
@@ -265,6 +279,8 @@ class LoggerSupervisor(Supervisor):
         except Exception:
             pass
 
+        self._log_aggression_end(outcome, elapsed)
+
     def _check_outcome(self, ball):
         bx, bz = ball
         if bx > self.goal_x and abs(bz) < self.goal_z_half:
@@ -275,22 +291,87 @@ class LoggerSupervisor(Supervisor):
             return "OUT"
         return None
 
+    def _reset_aggression(self):
+        self._striker_prev_pos = None
+        self._striker_dist_sum = 0.0
+        self._striker_speed_samples = 0
+        self._time_near_ball = 0.0
+        self._time_attacking_half = 0.0
+
+    def _update_aggression(self, ball, dt):
+        team0 = self._team_positions(0)
+        striker = self._nearest_to_ball(team0, ball) if team0 else None
+        if striker is None:
+            return
+
+        if self._striker_prev_pos is not None:
+            self._striker_dist_sum += self.d2(striker, self._striker_prev_pos)
+            self._striker_speed_samples += 1
+        self._striker_prev_pos = striker
+
+        if self.d2(striker, ball) <= AGGRESSION_NEAR_BALL_DIST:
+            self._time_near_ball += dt
+
+        if ball[0] > 0.0:
+            self._time_attacking_half += dt
+
+    def _log_aggression_end(self, outcome, elapsed):
+        avg_speed = 0.0
+        if self._striker_speed_samples > 0:
+            avg_speed = self._striker_dist_sum / (self._striker_speed_samples * (self.ts / 1000.0))
+        line = (
+            f"EPISODE_AGGRESSION,{self.episode_id},{outcome},{elapsed:.4f},"
+            f"{avg_speed:.4f},{self._time_near_ball:.4f},{self._time_attacking_half:.4f},"
+            f"{self._approach_time_striker:.4f}"
+        )
+        try:
+            with open(self.aggression_log_path, "a") as f:
+                f.write(line + "\n")
+        except Exception:
+            pass
+
     def run(self):
         while self.step(self.ts) != -1:
+            if self.completed_episodes >= self.max_episodes:
+                print(f"[LOGGER] Stopping: {self.completed_episodes} episodes completed")
+                try:
+                    self.simulationSetMode(self.SIMULATION_MODE_PAUSE)
+                except Exception:
+                    pass
+                break
+
             now = float(self.getTime())
             ball = self._ball_pos()
             outcome = self._check_outcome(ball)
 
             if self.in_episode:
                 elapsed = now - float(self.episode_start_time)
-                self._update_approach_tracking(ball, elapsed)
-                if outcome is not None:
+
+                # Episode timeout check
+                if elapsed >= self.episode_timeout:
+                    print(f"[LOGGER] Episode {self.episode_id} TIMEOUT after {elapsed:.1f}s")
+                    self._log_end("TIMEOUT", elapsed)
+                    self.in_episode = False
+                    self.last_end_time = now
+                    self._approach_time_striker = -1.0
+                    self._approach_time_defender = -1.0
+                    self._approach_time_gk = -1.0
+                    self._reset_aggression()
+                    self.completed_episodes += 1
+                elif outcome is not None:
+                    self._update_approach_tracking(ball, elapsed)
+                    self._update_aggression(ball, self.ts / 1000.0)
                     self._log_end(outcome, elapsed)
                     self.in_episode = False
                     self.last_end_time = now
                     self._approach_time_striker = -1.0
                     self._approach_time_defender = -1.0
                     self._approach_time_gk = -1.0
+                    self._reset_aggression()
+                    self.completed_episodes += 1
+                else:
+                    self._update_approach_tracking(ball, elapsed)
+                    self._update_aggression(ball, self.ts / 1000.0)
             else:
                 if (now - self.last_end_time) >= self.start_delay:
                     self.episode_id += 1
@@ -298,8 +379,11 @@ class LoggerSupervisor(Supervisor):
                     self._approach_time_striker = -1.0
                     self._approach_time_defender = -1.0
                     self._approach_time_gk = -1.0
+                    self._reset_aggression()
                     self._log_start()
                     self.in_episode = True
+                    print(f"[LOGGER] Episode {self.episode_id} started "
+                          f"({self.completed_episodes}/{self.max_episodes} done)")
 
 
 robot = LoggerSupervisor()

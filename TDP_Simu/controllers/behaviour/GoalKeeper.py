@@ -64,27 +64,34 @@ class GoalKeeper(Player):
 
     def run(self):
         while self.run_step() != -1:
-            self.get_up_if_necessary()
+            if self.get_up_if_necessary():
+                continue
 
             phase = self.world.get("phase") if self.world else None
+
             if phase != "PLAY":
+                if self.right_steps_count < 0:
+                    self.step_right()
+                elif self.right_steps_count > 0:
+                    self.step_left()
+                else:
+                    self.face_ball()
                 continue
 
             ball_dir = self.get_ball_direction()
             ball_dist = self.get_ball_distance()
 
             if ball_dir == self.UNKNOWN or ball_dist == self.UNKNOWN:
+                self.face_ball()
                 continue
 
             approaching = self._ball_approaching_goal()
             in_penalty = self._ball_in_penalty_area()
 
-            # Rush: ball in penalty area, approaching, and close
             if in_penalty and approaching and ball_dist < GK_RUSH_DIST:
                 if ball_dist < GK_CLEAR_RANGE and -0.20 < ball_dir < 0.20:
                     self.play_motion(self.forwards50_motion)
-                    for _ in range(3):
-                        self.play_motion(self.backwards_motion)
+                    self.play_motion(self.backwards_motion)
                     continue
                 lat = self._world_ball_lateral_offset()
                 if lat is not None:
@@ -96,13 +103,11 @@ class GoalKeeper(Player):
                         self.step_left()
                 continue
 
-            # Close-range clear
             if ball_dist < GK_CLEAR_RANGE and -0.15 < ball_dir < 0.15:
                 self.play_motion(self.forwards50_motion)
-                for _ in range(5):
-                    self.play_motion(self.backwards_motion)
+                self.play_motion(self.backwards_motion)
+                self.play_motion(self.backwards_motion)
 
-            # Medium range: track with side steps
             elif ball_dist < GK_RUSH_DIST:
                 lat = self._world_ball_lateral_offset()
                 if lat is not None:
@@ -115,9 +120,10 @@ class GoalKeeper(Player):
                 elif ball_dir < -0.1 and self.right_steps_count > -GK_MAX_SIDE_STEPS:
                     self.step_left()
 
-            # Far: return to center
             else:
                 if self.right_steps_count < 0:
                     self.step_right()
                 elif self.right_steps_count > 0:
                     self.step_left()
+                else:
+                    self.face_ball()

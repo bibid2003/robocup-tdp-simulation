@@ -1,0 +1,5 @@
+scenario_field,episode_starts,files
+1v1_center,8,game_stats_20260313_113555.log
+2v2_wide_left,8,game_stats_20260313_113555.log
+live_match,4,game_stats_20260315_042610.log;game_stats_20260315_042708.log;game_stats_20260315_042934.log;game_stats_20260315_044037.log
+logger_run,10,game_stats_20260313_113555.log;game_stats_20260313_191321.log;game_stats_20260315_000306.log;game_stats_20260315_020128.log

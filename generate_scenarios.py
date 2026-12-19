@@ -45,17 +45,19 @@ def formation_offsets(formation_id):
 
 
 def robot_rot(team_id):
-    return [0.0, 1.0, 0.0, 0.0] if team_id == 0 else [0.0, 1.0, 0.0, math.pi]
+    # Z-up: yaw rotation is around Z axis
+    return [0.0, 0.0, 1.0, 0.0] if team_id == 0 else [0.0, 0.0, 1.0, math.pi]
 
 
 def assign_team_positions(team_id, team_size, formation_id):
     """
     Assign field player positions. Formation 0 = wide (spread laterally).
     Formation 1 = compact (clustered with tighter lateral spread).
+    Z-up coords: [X_along, Y_lateral, Z_height].
     """
     sign = -1.0 if team_id == 0 else 1.0
     offsets = formation_offsets(formation_id)[:team_size]
-    return [[sign * FIELD_X, ROBOT_Y, z_off] for z_off in offsets]
+    return [[sign * FIELD_X, y_off, ROBOT_Y] for y_off in offsets]
 
 
 def add_team_robots(scenario, team_id, team_size, formation_id, jitter_rng=None, jitter_scale=0.0):
@@ -67,20 +69,20 @@ def add_team_robots(scenario, team_id, team_size, formation_id, jitter_rng=None,
             return val + jitter_rng.uniform(-jitter_scale, jitter_scale)
         return val
 
-    # Goalkeeper
+    # Goalkeeper – Z-up: [X_along, Y_lateral, Z_height]
     gk_rid = f"NAO{rid_base}"
     gk_x = (-1.0 if team_id == 0 else 1.0) * GK_X
     scenario["robots"][gk_rid] = {
-        "t": [_jitter(gk_x, "x"), ROBOT_Y, _jitter(0.0, "z")],
+        "t": [_jitter(gk_x, "x"), _jitter(0.0, "y"), ROBOT_Y],
         "rot": rot,
     }
 
-    # Field players
+    # Field players – pos = [X, Y_lateral, Z_height]
     positions = assign_team_positions(team_id, team_size, formation_id)
     for i, pos in enumerate(positions):
         rid = f"NAO{rid_base + i + 1}"
         scenario["robots"][rid] = {
-            "t": [_jitter(pos[0], "x"), ROBOT_Y, _jitter(pos[2], "z")],
+            "t": [_jitter(pos[0], "x"), _jitter(pos[1], "y"), ROBOT_Y],
             "rot": rot,
         }
 
@@ -153,7 +155,7 @@ def build_scenarios(team_sizes, grid_x, grid_z, seed, shuffle, jitter=False, jit
                     "formation_id": formation_id,
                     "seed": scenario_seed,
                     "shuffle": True,
-                    "ball": [float(ball_x), BALL_Y, float(ball_z)],
+                    "ball": [float(ball_x), float(ball_z), BALL_Y],
                     "robots": {},
                 }
 

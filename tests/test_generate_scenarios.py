@@ -30,7 +30,7 @@ class TestGenerateScenarios(unittest.TestCase):
                 self.assertIn(key, scenario, f"Scenario missing required key: {key}")
 
     def test_ball_positions_within_pitch_bounds(self):
-        """Test that ball positions are within pitch bounds."""
+        """Test that ball positions are within pitch bounds (Z-up: [X, Y_lateral, Z_height])."""
         scenarios = build_scenarios(
             team_sizes=[1, 2, 3],
             grid_x=5,
@@ -44,12 +44,12 @@ class TestGenerateScenarios(unittest.TestCase):
             ball_x, ball_y, ball_z = ball[0], ball[1], ball[2]
             self.assertGreaterEqual(ball_x, -PITCH_X_HALF, f"Ball X {ball_x} below lower bound")
             self.assertLessEqual(ball_x, PITCH_X_HALF, f"Ball X {ball_x} above upper bound")
-            self.assertGreaterEqual(ball_z, -PITCH_Z_HALF, f"Ball Z {ball_z} below lower bound")
-            self.assertLessEqual(ball_z, PITCH_Z_HALF, f"Ball Z {ball_z} above upper bound")
-            self.assertEqual(ball_y, BALL_Y, "Ball Y should match BALL_Y constant")
+            self.assertGreaterEqual(ball_y, -PITCH_Z_HALF, f"Ball Y {ball_y} below lower bound")
+            self.assertLessEqual(ball_y, PITCH_Z_HALF, f"Ball Y {ball_y} above upper bound")
+            self.assertEqual(ball_z, BALL_Y, "Ball Z (height) should match BALL_Y constant")
 
     def test_robot_positions_within_pitch_bounds(self):
-        """Test that robot positions are within pitch bounds."""
+        """Test that robot positions are within pitch bounds (Z-up: [X, Y_lateral, Z_height])."""
         scenarios = build_scenarios(
             team_sizes=[1],
             grid_x=2,
@@ -67,8 +67,8 @@ class TestGenerateScenarios(unittest.TestCase):
                 x, y, z = pos[0], pos[1], pos[2]
                 self.assertGreaterEqual(x, -PITCH_X_HALF - 1.0, f"Robot {rid} X {x} out of bounds")
                 self.assertLessEqual(x, PITCH_X_HALF + 1.0, f"Robot {rid} X {x} out of bounds")
-                self.assertGreaterEqual(z, -PITCH_Z_HALF - 2.0, f"Robot {rid} Z {z} out of bounds")
-                self.assertLessEqual(z, PITCH_Z_HALF + 2.0, f"Robot {rid} Z {z} out of bounds")
+                self.assertGreaterEqual(y, -PITCH_Z_HALF - 2.0, f"Robot {rid} Y {y} out of bounds")
+                self.assertLessEqual(y, PITCH_Z_HALF + 2.0, f"Robot {rid} Y {y} out of bounds")
 
     def test_expected_number_of_scenarios(self):
         """Test that the expected number of scenarios is generated."""
@@ -85,7 +85,7 @@ class TestGenerateScenarios(unittest.TestCase):
         self.assertEqual(len(scenarios), expected, f"Expected {expected} scenarios, got {len(scenarios)}")
 
     def test_scenarios_with_jitter_still_in_bounds(self):
-        """Test that jittered scenarios keep ball within pitch bounds."""
+        """Test that jittered scenarios keep ball within pitch bounds (Z-up: [X, Y_lateral, Z_height])."""
         scenarios = build_scenarios(
             team_sizes=[1],
             grid_x=3,
@@ -97,11 +97,11 @@ class TestGenerateScenarios(unittest.TestCase):
         )
         for scenario in scenarios:
             ball = scenario["ball"]
-            ball_x, ball_z = ball[0], ball[2]
+            ball_x, ball_y = ball[0], ball[1]
             self.assertGreaterEqual(ball_x, -PITCH_X_HALF + 0.5)
             self.assertLessEqual(ball_x, PITCH_X_HALF - 0.5)
-            self.assertGreaterEqual(ball_z, -PITCH_Z_HALF + 0.5)
-            self.assertLessEqual(ball_z, PITCH_Z_HALF - 0.5)
+            self.assertGreaterEqual(ball_y, -PITCH_Z_HALF + 0.5)
+            self.assertLessEqual(ball_y, PITCH_Z_HALF - 0.5)
 
 
 if __name__ == "__main__":

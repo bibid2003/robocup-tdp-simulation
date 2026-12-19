@@ -1,0 +1,2 @@
+scenario_id,team_size,formation_id,gx,gz,seed,episode_starts,files
+ts3_f0_gx0_gz0_s102,3,0,0,0,102,21,game_stats.log;game_stats_20260315_022221.log;game_stats_20260315_023234.log;game_stats_20260315_024352.log;game_stats_20260315_030340.log;game_stats_20260315_031655.log;game_stats_20260315_032722.log;game_stats_20260315_032809.log;game_stats_20260315_033718.log;game_stats_20260315_034243.log;game_stats_20260315_042505.log;game_stats_20260315_210322.log

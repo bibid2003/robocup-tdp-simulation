@@ -2,7 +2,7 @@
 
 A Webots simulation of 4v4 NAO humanoid robot football, plus a Python machine-learning pipeline. The pipeline generates test scenarios, logs every episode, trains surrogate models to predict goal probability and time-to-score, and feeds those predictions back to the striker as a shoot/reposition advisor.
 
-Built for **ENG5325 Robotics Team Design Project** (Team 3), MSc Robotics and AI, University of Glasgow, 2026.
+A six-person team project for **ENG5325 Robotics Team Design Project** (Team 3), MSc Robotics and AI, University of Glasgow, 2026. My own part is described under [My Contributions](#my-contributions-bibid-biju-member-5).
 
 ![Goal probability by ball start position](plots_4v4_center/03_ball_position_heatmap.png)
 
@@ -20,29 +20,47 @@ Built for **ENG5325 Robotics Team Design Project** (Team 3), MSc Robotics and AI
 
 ---
 
-## My Contributions
+## Team
 
-> **TODO (Bibid):** list the parts you built yourself, e.g. "Statistical analysis pipeline (`analyze_4v4_center.py`), 4v4 centre scenario generator, surrogate model training". This was a team project, so be specific.
+ENG5325 Team 3 (six members): Ahmed Skaik, Akshaya B. Banda, Longyi Chen, Yi Yang, **Bibid Biju** and Bai Tao. The team split the work into simulation, behaviour software, motion control, role assignment and navigation, supervisor integration, and testing. Each member ran one or more of the eight test-scenario groups.
 
-**Team:** ENG5325 Team 3. Other contributors include [@ramu1021](https://github.com/ramu1021). *(Add teammates' names and roles.)*
+## My Contributions (Bibid Biju, Member 5)
+
+I owned the **4v4 centre-field test scenario** and its full data and analysis pipeline:
+
+- **Scenario generation:** wrote `generate_4v4_center_scenarios.py`. It builds 4v4 scenarios (3 field players + goalkeeper per side) with the ball confined to the centre zone (|x|, |z| < 2 m), across wide and compact formations, with fixed seeds so every run can be repeated.
+- **Synthetic data:** wrote `generate_4v4_center_synthetic.py` to produce 5,000 episodes in the shared log format. This meant the ML pipeline could be built and tested before enough real Webots runs existed.
+- **Real data collection:** ran and logged **123 real Webots episodes** for the 4v4 centre scenario, then merged the runs into one clean dataset with renumbered episodes (`merge_4v4_logs.py`).
+- **Statistical analysis:** wrote `analyze_4v4_center.py`. It produces 13 analyses and plots: outcome distribution, goal rate by formation, ball-position heatmaps, time distributions, a correlation matrix, χ², Welch's t-test and Mann-Whitney U tests, and a 5-part weighted "aggression" score per episode. The results are in [`analysis_4v4_center_report.md`](analysis_4v4_center_report.md).
 
 ---
 
-## Results (4v4 centre scenarios)
+## Results
 
-These results come from **5,000 synthetic episodes** (`generate_4v4_center_synthetic.py`). They were used to build and test the pipeline end to end before collecting enough real Webots data.
+### Team-wide testing (from the final report)
+
+More than **3,000 real Webots episodes** and **5,000 synthetic episodes** were collected across eight scenario groups (1v1, 2v2 and 4v4; centre, sideline, corner and defensive ball starts).
+
+| Scenario | Real episodes | Goal rate | Timeout rate |
+|---|---|---|---|
+| 1v1 Centre | 2,400 | 38% | — |
+| 2v2 Centre | 68 | 82% | 9% |
+| 2v2 Sideline/Corner | 109 | 13% | 86% |
+| **4v4 Centre (mine)** | **123** | **56%** | **30%** |
+| 4v4 Corner | 75 | 84% | 0% |
+| 4v4 Defensive | 49 | 55% | 35% |
+
+**Main finding:** where the ball starts matters far more than formation or aggression. For example, 2v2 scored 82% from the centre but only 13% from the sideline with the same team setup. Formation had no statistically significant effect on goals (χ² p = 0.31), and neither did match duration (Welch's t-test p = 0.08, Mann-Whitney U p = 0.12).
+
+### Surrogate model (4v4 centre, synthetic data)
 
 | Metric | Value |
 |---|---|
-| Episodes | 5,000 (4,944 unique scenarios) |
-| Goal rate | 56.6% |
-| Goal rate: wide vs compact formation | 55.8% vs 57.3% (χ² p = 0.31, not significant) |
+| Training episodes | 5,000 synthetic |
 | Goal classifier: 5-fold CV accuracy | 56.5% ± 0.6% |
-| Time-to-score regressor: CV mean absolute error | 1.62 s (episode time std dev 2.23 s) |
+| Time-to-score regressor: CV mean absolute error | 1.62 s |
 
-**What this shows:** the pipeline works end to end, but the classifier performs no better than always predicting "goal" (56.6%). It also scores 100% on training data, which is a clear sign of overfitting. The synthetic data carries very little signal, since every feature correlates with scoring at |r| < 0.08. The next step is to retrain on a larger set of real Webots episodes. An early real-data batch of 3v3 episodes is summarised in [`progress_report.md`](progress_report.md).
-
-Full report: [`analysis_4v4_center_report.md`](analysis_4v4_center_report.md)
+The classifier does no better than always predicting "goal" (56.6% of episodes), and it scores 100% on its training data, so it is overfitting. This fits the finding above: in centre-only scenarios, the features I logged carry very little signal (every feature correlates with scoring at |r| < 0.08). The model is a working pipeline, not yet a useful predictor. The next step is retraining on more real episodes from varied ball starts, and weighting real data above synthetic data.
 
 ---
 

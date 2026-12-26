@@ -1,5 +1,7 @@
 # RoboCup NAO Simulation with an ML Tactics Pipeline
 
+[![tests](https://github.com/bibid2003/robocup-tdp-simulation/actions/workflows/tests.yml/badge.svg)](https://github.com/bibid2003/robocup-tdp-simulation/actions/workflows/tests.yml)
+
 A Webots simulation of 4v4 NAO humanoid robot football, plus a Python machine-learning pipeline. The pipeline generates test scenarios, logs every episode, trains surrogate models to predict goal probability and time-to-score, and feeds those predictions back to the striker as a shoot/reposition advisor.
 
 A six-person team project for **ENG5325 Robotics Team Design Project** (Team 3), MSc Robotics and AI, University of Glasgow, 2026. My own part is described under [My Contributions](#my-contributions-bibid-biju-member-5).
